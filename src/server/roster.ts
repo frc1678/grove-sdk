@@ -42,6 +42,9 @@ export const groveRosterTable = defineTable({
   // The person's photo URL (their Slack profile photo, refreshed daily by
   // the Grove), absent when they have none. Show it with GroveAvatar.
   picture: v.optional(v.string()),
+  // True for a student or lead in their first season on the team (the
+  // Grove's "New members"), absent for everyone else.
+  firstSeason: v.optional(v.literal(true)),
   syncedAt: v.number(),
 })
   .index("entryId", ["entryId"])
@@ -66,6 +69,7 @@ export type RosterEntry = {
   proposedDeletion: boolean;
   accountStatus?: "active" | "pending" | "archived";
   picture?: string;
+  firstSeason?: true;
 };
 
 export type RosterSnapshot = {
@@ -99,6 +103,7 @@ export const rosterEntryValidator = v.object({
     v.union(v.literal("active"), v.literal("pending"), v.literal("archived")),
   ),
   picture: v.optional(v.string()),
+  firstSeason: v.optional(v.literal(true)),
 });
 
 export const rosterSnapshotValidator = v.object({
@@ -126,6 +131,7 @@ const ROSTER_FIELDS = [
   "proposedDeletion",
   "accountStatus",
   "picture",
+  "firstSeason",
 ] as const satisfies readonly (keyof RosterEntry)[];
 
 // Roster fields the Grove sends only on request. Opt-in per app, not on by
@@ -133,7 +139,7 @@ const ROSTER_FIELDS = [
 // hand would reject a snapshot carrying one, and apps bump the SDK for
 // unrelated reasons. Ask for it in the same change that moves the app to
 // rosterSnapshotValidator.
-export type OptionalRosterField = "picture";
+export type OptionalRosterField = "picture" | "firstSeason";
 
 export function rosterEntryFromDto(dto: RosterDto): RosterEntry {
   const entry: Record<string, unknown> = { entryId: dto.id };
@@ -179,6 +185,7 @@ export async function fetchGroveRoster(
       // the Grove sends it.
       .map((entry) => {
         if (!include.includes("picture")) delete entry.picture;
+        if (!include.includes("firstSeason")) delete entry.firstSeason;
         return entry;
       }),
   };

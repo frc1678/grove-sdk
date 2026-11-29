@@ -186,6 +186,53 @@ describe("fetchGroveRoster", () => {
     expect(mirrored.picture).toBe("https://avatars.slack-edge.com/a.png");
   });
 
+  // An app's "New members" group reads this off the mirror.
+  test("mirrors who is in their first season only when the app asks", async () => {
+    vi.stubEnv("GROVE_SITE_URL", "https://grove.convex.site");
+    vi.stubEnv("GROVE_APP_KEY", "grove_abc");
+    const person = (id: string, firstSeason?: true) => ({
+      id,
+      name: id,
+      email: `${id}@x`,
+      altEmails: [],
+      role: "student",
+      year: 2027,
+      additionalGroups: [],
+      proposedDeletion: false,
+      ...(firstSeason === true ? { firstSeason } : null),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            year: 2027,
+            years: [2027],
+            entries: [person("rookie", true), person("veteran")],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+    // Not asked for: dropped even though the Grove sent it.
+    for (const entry of (await fetchGroveRoster()).entries) {
+      expect(Object.keys(entry)).not.toContain("firstSeason");
+    }
+
+    const snapshot = await fetchGroveRoster(undefined, { include: ["picture", "firstSeason"] });
+    expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain("include=picture%2CfirstSeason");
+    const fields = rosterSnapshotValidator.fields.entries.element.fields;
+    for (const entry of snapshot.entries) {
+      expect(Object.keys(entry).filter((key) => !(key in fields))).toEqual([]);
+    }
+    const t = convexTest(schema, modules);
+    await t.run((ctx) => applyRosterSnapshot(ctx, snapshot));
+    const mirrored = await t.run((ctx) => rosterForYear(ctx, 2027));
+    expect(mirrored.filter((entry) => entry.firstSeason === true).map((entry) => entry.name)).toEqual([
+      "rookie",
+    ]);
+  });
+
   test("surfaces a failed request", async () => {
     vi.stubEnv("GROVE_SITE_URL", "https://grove.convex.site");
     vi.stubEnv("GROVE_APP_KEY", "grove_abc");

@@ -35,6 +35,14 @@ hand-written validator has no `picture` and would reject every snapshot.
 Without `include` nothing changes, so bumping the SDK alone is safe. The fetch
 also keeps only the mirror table's own columns, so a field a newer Grove adds
 can't break an older app.
+
+**So is who is new.** `include: ["firstSeason"]` (alongside `"picture"`, in the
+same list) marks each student or lead in their first season on the team with
+`firstSeason: true` on the mirror; everyone else has no such field. They are
+the same people as the Grove's "New members" Slack group, so an app's own
+"new members" filter is `entry.firstSeason === true`. It needs a Grove that
+sends the field (frc1678/grove, the roster API's `include=firstSeason`); an
+older one ignores the ask and nobody is marked.
 | `proposeIdentity({ email, suggestedEntryId?, context? })` | Hand an unknown email to the Grove's Admin → Identities queue |
 | `notifyGroveDeployed({ sha, version? })` | Tell the Grove which commit just went live (`POST /api/v1/deployed`, needs `GROVE_APP_KEY`) — see [Report a problem](#report-a-problem) |
 | `groveHealthResponse()`, `reportGroveHealth(components)`, `rosterSyncHealth(run)`, `heartbeatHealth(device)` | Grove Health: the public `/<slug>/api/health` route, and the 5-minute report of the app's agents, jobs and keys (`POST /api/v1/health`) — see [Grove Health](#grove-health) |
