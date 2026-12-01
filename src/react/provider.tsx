@@ -25,6 +25,7 @@ import { ReportProvider } from "../report";
 import { GroveUsage } from "../usage/GroveUsage";
 import { SandboxConvexClient } from "../sandbox/client";
 import { groveApi, type Me } from "./api";
+import { suppressUnloadPrompts } from "./unloadPrompt";
 
 // One provider gives an app both halves of the Grove contract:
 //
@@ -104,6 +105,11 @@ export type GroveProviderProps = {
 // clients; a mutation lost to a closed tab is not worth that.
 /** @internal Exported for tests. */
 export const CLIENT_OPTIONS = { unsavedChangesWarning: false } as const;
+
+// @convex-dev/auth's own prompt, during a token refresh, has no option:
+// stopped before it runs (./unloadPrompt.ts). On import, so it is in place
+// before ConvexAuthProvider adds its listener.
+suppressUnloadPrompts();
 
 export function GroveProvider({
   groveUrl,
