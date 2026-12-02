@@ -1,0 +1,95 @@
+---
+name: grove-sdk-lessons
+description: Lessons for developing and releasing @frc1678/grove-sdk itself. Load it before changing anything under src/build (vite.config.ts helpers such as groveVersionDefine, groveIndex, groveTutorials) or any other plain-.js export (search-index, tutorial-catalog, lint); before adding TypeScript syntax the apps' erasableSyntaxOnly setting rejects (parameter properties, enums, namespaces); before merging a pull request apps already pin by commit (merge commit vs squash); when an SDK change "isn't showing up" in an app (pinned #sha, bumping the pin, bun install, DependencyLoop); when changing the sandbox's refused-write behaviour (TutorialModeError), the cell grid (useCellGrid: pointerdown, dialogs, copy), the Tailwind @source line in the README, or GroveIcon. Also: this repository is public.
+---
+
+# Developing and releasing the Grove SDK
+
+`README.md` documents the API for app authors, and its "Developing the SDK"
+section has the commands (`bun run typecheck && bun run test`, `bun link`).
+This skill adds the rules that are easy to break from inside this repo,
+because this repo's own checks don't catch them.
+
+**This repository is public.** Never commit a secret, a key, a deployment
+credential, or any student or roster data, including in tests, fixtures,
+examples or commit messages. Use obviously fake values.
+
+## Exports that Node loads must stay plain JavaScript
+
+- `@frc1678/grove-sdk/build` (`src/build/*.js`, with sibling `.d.ts` files)
+  is imported by each app's `vite.config.ts`, which Node loads directly.
+  Node refuses to strip types from files under `node_modules`
+  (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`). A `.ts` build export passes
+  this repo's typecheck and tests and still breaks every app's build.
+- The same holds for the other `.js` exports in `package.json`
+  (`./search-index`, `./tutorial-catalog`, `./lint`). Keep them `.js` with a
+  hand-written `.d.ts` beside each, and keep the two in step.
+- **Only building an app catches a mistake here.** Before merging a change to
+  these files, build at least one app against it (`bun link` here and
+  `bun link @frc1678/grove-sdk` in the app, or pin the branch commit in an
+  app), then run the app's `bun run build`.
+
+## Compile under the apps' settings
+
+The apps compile the SDK's TypeScript source themselves (the package ships
+`src`, there is no build step), so the SDK uses the apps' strictest settings,
+including `erasableSyntaxOnly` (`tsconfig.json`). Don't use syntax it
+rejects: parameter properties (`constructor(private x)`), `enum`,
+`namespace`. A parameter property once broke an app's build.
+
+## How apps pick up a release
+
+- **Apps pin a commit:** `"@frc1678/grove-sdk": "github:frc1678/grove-sdk#<sha>"`.
+  Merging here ships nothing to any app. An app moves only when its pin is
+  bumped: edit the sha in its `package.json`, then run `bun install` so the
+  lockfile follows. `bun add github:frc1678/grove-sdk#<sha>` fails with
+  `DependencyLoop`; edit the file instead.
+- **Order of a change that spans repos:** merge the SDK first, then bump each
+  app's pin and ship the apps. An app whose pin names an unmerged branch
+  commit works only while that commit stays reachable.
+- **Use a merge commit, not a squash, for a pull request apps already pin.**
+  When apps were pinned to a commit on the branch during development, a
+  squash merge drops that commit from `main`'s history, and the pins can stop
+  resolving. Tutorial mode (#42) was merged with a merge commit for that
+  reason.
+- `.github/workflows/ci.yml` (lint, typecheck, test) is the gate. Its header
+  comment predates commit pins; a break here reaches an app when that app
+  bumps its pin, not on its next install.
+
+## API and compatibility rules
+
+- **Apps upgrade one at a time, by pin.** A change that removes or changes
+  the meaning of an export, prop or argument breaks each app only when that
+  app bumps, possibly weeks later. Prefer adding beside the old API, and say
+  in the pull request what an app must change when it bumps.
+- **Tutorial sandbox: a refused write rejects** with `TutorialModeError`
+  (`src/sandbox/client.ts`); it never resolves `null`. An app's background
+  outbox once treated a `null` as "sent" and nearly marked real records as
+  sent. Keep the rejection, and keep the README's "Writes outside Convex"
+  advice that apps check `useTutorialMode()` for their own fetches, storage
+  and cross-app clients.
+- **Tailwind:** apps must add `@source "../node_modules/@frc1678/grove-sdk/src";`
+  to their CSS, or SDK components render unstyled. Keep that line in the
+  README, and mention it again wherever a new styled component is documented.
+- **`GroveIcon` is a copy of the hub's mark** (`src/react/GroveIcon.tsx`,
+  used by the "Back to the Grove" menu item). A change to the hub's logo is
+  not finished until this copy changes and the apps bump their pins.
+
+## Cell grid (`useCellGrid`, `src/react/cellGrid/`)
+
+- The grid must register on `pointerdown`, not `click` or `mousedown`, or a
+  phone tap never completes a selection.
+- Inside a dialog, the layer, phone bar and toast mount inside the dialog
+  (`ui.ts`), positioned against the layer's own rect. A transformed modal
+  makes `position: fixed` relative to itself, and anything mounted on
+  `<body>` counts as a tap outside the dialog and closes it.
+- The bar's Copy goes through `document.execCommand("copy")` and the grid's
+  own copy handler, so the copied text is the grid's, not the browser
+  selection's.
+
+## Open follow-up (as of 2026-12-01)
+
+A stuck loading spinner (for example after a stale refresh token) has no
+escape in the SDK's guards. The hub gained an 8-second "Reload / Sign out"
+fallback for this in 2026-10; bringing the same fallback into the SDK for
+every app was planned and is not in `main` yet.
