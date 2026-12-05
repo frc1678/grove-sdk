@@ -121,7 +121,20 @@ export type GroveShellProps = {
   actions?: ReactNode;
   // Extra GroveMenuItems: in the menu on a phone, in the account menu above.
   menu?: ReactNode;
+  // Someone using the app without a Grove account, on an access link the
+  // app checks itself (Parent Portal's planner parents). The menu names them
+  // and offers `onLeave` instead of Sign out, and leaves out what needs a
+  // Grove account: Report a problem, Help and Back to the Grove.
+  guest?: GroveGuest;
   children: ReactNode;
+};
+
+export type GroveGuest = {
+  name: string;
+  // What ending the visit does, such as forgetting the stored link.
+  onLeave: () => void;
+  // Defaults to "Leave".
+  leaveLabel?: string;
 };
 
 const NAV: Record<NavBreakpoint, { inline: string; folded: string; pushRight: string }> = {
@@ -191,6 +204,7 @@ function Shell({
   groveHref = "/",
   actions,
   menu,
+  guest,
   children,
 }: GroveShellProps) {
   const { appName, signOut } = useGrove();
@@ -231,7 +245,7 @@ function Shell({
   const label = name ?? appName;
   const section = sectionName(nav, pathname);
   const major = majorOf(version);
-  const who = me?.name ?? me?.email ?? "Signed in";
+  const who = guest?.name ?? me?.name ?? me?.email ?? "Signed in";
   const namedLabel = useTutorialLabel();
   const tutorialLabel = namedLabel ?? `How ${label} works`;
   const touring = namedLabel !== undefined;
@@ -390,30 +404,40 @@ function Shell({
                   What's new
                 </GroveMenuItem>
               )}
-              {report !== null && (
+              {report !== null && guest === undefined && (
                 <GroveMenuItem icon={<FlagIcon />} onSelect={report.open}>
                   Report a problem
                 </GroveMenuItem>
               )}
-              {/* The Grove's guides, this app's first (the hub's /help). */}
-              <GroveMenuItem icon={<HelpIcon />} render={(itemProps) => <a href={helpHref(groveHref)} {...itemProps} />}>
-                Help
-              </GroveMenuItem>
-              <GroveMenuItem icon={<GroveIcon />} render={(itemProps) => <a href={groveHref} {...itemProps} />}>
-                Back to the Grove
-              </GroveMenuItem>
+              {guest === undefined && (
+                <>
+                  {/* The Grove's guides, this app's first (the hub's /help). */}
+                  <GroveMenuItem icon={<HelpIcon />} render={(itemProps) => <a href={helpHref(groveHref)} {...itemProps} />}>
+                    Help
+                  </GroveMenuItem>
+                  <GroveMenuItem icon={<GroveIcon />} render={(itemProps) => <a href={groveHref} {...itemProps} />}>
+                    Back to the Grove
+                  </GroveMenuItem>
+                </>
+              )}
               {theme !== undefined && <ThemeRow theme={theme} />}
               {menu}
               <GroveMenuSeparator />
               <GroveMenuLabel>
                 <span className="flex min-w-0 items-center gap-2">
-                  {me != null && <GroveAvatar name={who} src={me.picture} size="sm" />}
+                  {guest === undefined && me != null && <GroveAvatar name={who} src={me.picture} size="sm" />}
                   <span className="truncate">{who}</span>
                 </span>
               </GroveMenuLabel>
-              <GroveMenuItem icon={<LogOutIcon />} onSelect={() => void signOut()}>
-                Sign out
-              </GroveMenuItem>
+              {guest === undefined ? (
+                <GroveMenuItem icon={<LogOutIcon />} onSelect={() => void signOut()}>
+                  Sign out
+                </GroveMenuItem>
+              ) : (
+                <GroveMenuItem icon={<LogOutIcon />} onSelect={guest.onLeave}>
+                  {guest.leaveLabel ?? "Leave"}
+                </GroveMenuItem>
+              )}
             </GroveMenu>
           </div>
         </div>

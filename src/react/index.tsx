@@ -26,6 +26,7 @@ export {
   GroveShell,
   isNavActive,
   sectionName,
+  type GroveGuest,
   type GroveLinkProps,
   type GroveNavItem,
   type GroveShellProps,

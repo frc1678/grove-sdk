@@ -122,7 +122,14 @@ const { pathname } = useLocation()
 ```
 
 `actions` keeps an app's own control in the header at every width (an event
-switcher, a queue count); `menu` adds `GroveMenuItem`s. A nav item takes
+switcher, a queue count); `menu` adds `GroveMenuItem`s. `guest` is for someone
+using the app without a Grove account, on an access link the app checks
+itself (Parent Portal's planner parents): `guest={{ name, onLeave,
+leaveLabel }}` puts their name and `leaveLabel` (default "Leave") where the
+account and Sign out were, and drops Report a problem, Help and Back to the
+Grove, which all need a Grove account. Render that shell outside
+`RequireSignedIn`, and don't mount `GroveTutorial` for a guest: its
+functions refuse anyone without an active account. A nav item takes
 `badge`, `newTab`, and `match` when "this page" is more than a prefix. The
 shell sets `--grove-header` (its height, border included) for pages that
 fill the viewport: `h-[calc(100dvh-var(--grove-header))]`.

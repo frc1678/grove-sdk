@@ -261,6 +261,25 @@ describe("GroveShell", () => {
     expect(screen.getByRole("heading", { level: 1 }).className).toContain("lg:not-sr-only");
   });
 
+  test("a guest without a Grove account gets their name and Leave, and nothing that needs an account", async () => {
+    let left = 0;
+    render(
+      <GroveShell icon={null} nav={nav} pathname="/parts" link={Link} guest={{ name: "Robin Parent", leaveLabel: "Leave planner view", onLeave: () => (left += 1) }}>
+        <main />
+      </GroveShell>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    const menu = screen.getByRole("dialog", { name: "Menu" });
+    expect(within(menu).getByText("Robin Parent")).toBeDefined();
+    expect(within(menu).queryByText("Mike Corsetto")).toBeNull();
+    for (const name of ["Sign out", "Report a problem", "Help", "Back to the Grove"]) {
+      expect(within(menu).queryByRole("menuitem", { name })).toBeNull();
+    }
+    await act(async () => fireEvent.click(within(menu).getByRole("menuitem", { name: "Leave planner view" })));
+    expect(left).toBe(1);
+    expect(state.signedOut).toBe(0);
+  });
+
   test("sign out is in the menu", async () => {
     mount("/parts");
     fireEvent.click(screen.getByRole("button", { name: "Menu" }));
