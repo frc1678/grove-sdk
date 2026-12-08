@@ -43,12 +43,26 @@ the same people as the Grove's "New members" Slack group, so an app's own
 "new members" filter is `entry.firstSeason === true`. It needs a Grove that
 sends the field (frc1678/grove, the roster API's `include=firstSeason`); an
 older one ignores the ask and nobody is marked.
+
+**So are lead roles.** `include: ["leadRoles"]` adds `leadRoles` to each
+person who holds one of the team handbook's Student Leadership positions that
+season: `LEAD_ROLES` keys such as `"captain"` or `"software_scouting_lead"`,
+in `LEAD_ROLES` order, with no duplicates. Everyone else has no such field.
+The Grove's Admin roster records who holds what. A key this SDK doesn't
+recognise (a position a newer Grove added) is dropped, not an error, so a
+sync never fails over it. Show a role with `leadRoleName(key)`. A lead role
+names who does a job, such as who owns a season-plan task. It grants no
+permissions: access still comes from the roster role and the Leadership group.
+Turn it on the same way as `picture`, once the app's `applySnapshot` uses
+`rosterSnapshotValidator`. A Grove that doesn't send the field yet ignores
+the ask, and nobody has a role.
 | `proposeIdentity({ email, suggestedEntryId?, context? })` | Hand an unknown email to the Grove's Admin → Identities queue |
 | `notifyGroveDeployed({ sha, version? })` | Tell the Grove which commit just went live (`POST /api/v1/deployed`, needs `GROVE_APP_KEY`) — see [Report a problem](#report-a-problem) |
 | `groveHealthResponse()`, `reportGroveHealth(components)`, `rosterSyncHealth(run)`, `heartbeatHealth(device)` | Grove Health: the public `/<slug>/api/health` route, and the 5-minute report of the app's agents, jobs and keys (`POST /api/v1/health`) — see [Grove Health](#grove-health) |
 | `tutorialViewsTable` | Schema fragment for the `tutorialViews` table |
 | `tutorialSeenVersion(ctx)`, `recordTutorialView(ctx, version)` | What `<GroveTutorial>` reads and writes — see the template's `convex/tutorial.ts` |
 | `PRIMARY_SUBTEAMS`, `ADDITIONAL_GROUPS`, `ROLE_GROUPS`, `ALL_GROUPS`, `entryInGroup`, `matchSubteamValue` | The Grove's group vocabulary |
+| `LEAD_ROLES`, `LeadRoleKey`, `isLeadRoleKey`, `leadRoleName`, `normalizeLeadRoles` | The handbook's nine lead positions (`{ key, name }`, in order; outreach coordinators are not among them). Vocabulary only: they grant no permissions |
 | `seasonYearForDate` | FRC season year (fall starts the next year) |
 | `groveSlack({ name, slug })` | Post to Slack as the app, by the posting rule — see [Slack](#slack) |
 | `googleAccessToken(scopes)`, `slackApi`, `sendSlackDm` | Google service-account and raw Slack helpers, reading the app deployment's own env vars (`sendSlackDm` posts as the shared bot) |
@@ -83,7 +97,7 @@ roster entry id (strings).
 | `GroveTutorials`, `defineTutorials`, `practice` | Hands-on tutorials run in tutorial mode, where nothing is saved (below) |
 | `ReportProblemButton`, `useReportContext`, `useReportProblem`, `ReportProvider` | Report a problem (below) |
 
-`@frc1678/grove-sdk/groups` exports the group vocabulary for frontends, and
+`@frc1678/grove-sdk/groups` exports the group vocabulary (and `LEAD_ROLES`) for frontends, and
 `@frc1678/grove-sdk/theme.css` is the Grove's Tailwind theme (add
 `@source "../node_modules/@frc1678/grove-sdk/src";` to your CSS so the SDK's
 screens get their classes).

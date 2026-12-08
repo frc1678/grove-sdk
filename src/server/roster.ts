@@ -7,6 +7,7 @@ import { v } from "convex/values";
 import { requireEnv } from "./env";
 import type { GroveUser, RosterRole } from "./identity";
 import { seasonYearForDate } from "./season";
+import { normalizeLeadRoles } from "./subteams";
 
 // The roster as the Grove serves it (GET /api/v1/roster) and as apps mirror
 // it. The Grove owns who is on the team; apps keep this read-only copy so
@@ -45,6 +46,9 @@ export const groveRosterTable = defineTable({
   // True for a student or lead in their first season on the team (the
   // Grove's "New members"), absent for everyone else.
   firstSeason: v.optional(v.literal(true)),
+  // The handbook lead positions the person holds this season, as LEAD_ROLES
+  // keys in that list's order; absent when they hold none. Grants nothing.
+  leadRoles: v.optional(v.array(v.string())),
   syncedAt: v.number(),
 })
   .index("entryId", ["entryId"])
@@ -70,6 +74,8 @@ export type RosterEntry = {
   accountStatus?: "active" | "pending" | "archived";
   picture?: string;
   firstSeason?: true;
+  // LEAD_ROLES keys (see LeadRoleKey); absent when the person holds none.
+  leadRoles?: string[];
 };
 
 export type RosterSnapshot = {
@@ -104,6 +110,7 @@ export const rosterEntryValidator = v.object({
   ),
   picture: v.optional(v.string()),
   firstSeason: v.optional(v.literal(true)),
+  leadRoles: v.optional(v.array(v.string())),
 });
 
 export const rosterSnapshotValidator = v.object({
@@ -132,6 +139,7 @@ const ROSTER_FIELDS = [
   "accountStatus",
   "picture",
   "firstSeason",
+  "leadRoles",
 ] as const satisfies readonly (keyof RosterEntry)[];
 
 // Roster fields the Grove sends only on request. Opt-in per app, not on by
@@ -139,14 +147,32 @@ const ROSTER_FIELDS = [
 // hand would reject a snapshot carrying one, and apps bump the SDK for
 // unrelated reasons. Ask for it in the same change that moves the app to
 // rosterSnapshotValidator.
-export type OptionalRosterField = "picture" | "firstSeason";
+export type OptionalRosterField = "picture" | "firstSeason" | "leadRoles";
+
+const OPTIONAL_ROSTER_FIELDS = [
+  "picture",
+  "firstSeason",
+  "leadRoles",
+] as const satisfies readonly OptionalRosterField[];
 
 export function rosterEntryFromDto(dto: RosterDto): RosterEntry {
   const entry: Record<string, unknown> = { entryId: dto.id };
   for (const field of ROSTER_FIELDS) {
     if (dto[field] !== undefined) entry[field] = dto[field];
   }
-  return entry as RosterEntry;
+  return withValidLeadRoles(entry as RosterEntry);
+}
+
+// Keep only lead roles this SDK knows (LEAD_ROLES), once each and in order,
+// and drop the field when none are left. A role a newer Grove adds is
+// skipped rather than failing the sync.
+function withValidLeadRoles(entry: RosterEntry): RosterEntry {
+  if (entry.leadRoles === undefined) return entry;
+  const { leadRoles, ...rest } = entry;
+  const valid = Array.isArray(leadRoles)
+    ? normalizeLeadRoles(leadRoles.filter((key) => typeof key === "string"))
+    : [];
+  return valid.length > 0 ? { ...rest, leadRoles: valid } : rest;
 }
 
 // ——— Talking to the Grove (actions only: this does network I/O) ———
@@ -184,8 +210,9 @@ export async function fetchGroveRoster(
       // Belt and braces: a field this app didn't ask for stays out even if
       // the Grove sends it.
       .map((entry) => {
-        if (!include.includes("picture")) delete entry.picture;
-        if (!include.includes("firstSeason")) delete entry.firstSeason;
+        for (const field of OPTIONAL_ROSTER_FIELDS) {
+          if (!include.includes(field)) delete entry[field];
+        }
         return entry;
       }),
   };
@@ -309,7 +336,11 @@ export async function applyRosterSnapshot(
   const byEntryId = new Map(existing.map((row) => [row.entryId, row]));
   let added = 0;
   let updated = 0;
-  for (const entry of snapshot.entries) {
+  for (const snapshotEntry of snapshot.entries) {
+    // A snapshot built some other way than fetchGroveRoster still gets only
+    // known lead roles. Absent stays absent: the column is written only for
+    // an app that asked for it (include: ["leadRoles"]).
+    const entry = withValidLeadRoles(snapshotEntry);
     const current = byEntryId.get(entry.entryId);
     byEntryId.delete(entry.entryId);
     if (current === undefined) {
