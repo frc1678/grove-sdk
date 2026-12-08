@@ -24,12 +24,17 @@ export {
   ADDITIONAL_GROUPS,
   ALL_GROUPS,
   entryInGroup,
+  isLeadRoleKey,
+  LEAD_ROLES,
   LEADERSHIP_GROUP,
+  leadRoleName,
   matchSubteamValue,
+  normalizeLeadRoles,
   OUTREACH_LEADS_GROUP,
   CLEAN_LEADS_GROUP,
   PRIMARY_SUBTEAMS,
   ROLE_GROUPS,
+  type LeadRoleKey,
   type SubteamMatch,
 } from "./subteams";
 export {

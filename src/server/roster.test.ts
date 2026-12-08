@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { defineSchema } from "convex/server";
+import { defineSchema, defineTable } from "convex/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { groveUserFromIdentity } from "./identity";
 import {
@@ -60,6 +60,35 @@ describe("roster mirror", () => {
     expect(rows[0]).toMatchObject({ entryId: "entry0", subteam: "Software Robot" });
     expect(rows[0]).not.toHaveProperty("_id");
     expect(await t.run((ctx) => rosterForYear(ctx, 2026))).toHaveLength(1);
+  });
+
+  test("applyRosterSnapshot keeps only known lead roles and clears dropped ones", async () => {
+    const t = convexTest(schema, modules);
+    await t.run((ctx) =>
+      applyRosterSnapshot(ctx, snapshot([{ leadRoles: ["impact_award_lead", "not_a_role"] }, {}])),
+    );
+    let rows = await t.run((ctx) => rosterForYear(ctx, 2027));
+    expect(rows.find((row) => row.entryId === "entry0")?.leadRoles).toEqual(["impact_award_lead"]);
+    expect(rows.find((row) => row.entryId === "entry1")).not.toHaveProperty("leadRoles");
+
+    // Stepping down from every role removes the field on the next sync.
+    await t.run((ctx) => applyRosterSnapshot(ctx, snapshot([{ leadRoles: [] }, {}])));
+    rows = await t.run((ctx) => rosterForYear(ctx, 2027));
+    expect(rows.find((row) => row.entryId === "entry0")).not.toHaveProperty("leadRoles");
+
+    // A mirror table without the column still syncs a snapshot that never
+    // asked for lead roles.
+    const { leadRoles: _dropped, ...withoutLeadRoles } = groveRosterTable.validator.fields;
+    void _dropped;
+    const older = convexTest(
+      defineSchema({ groveRoster: defineTable(withoutLeadRoles).index("year", ["year"]).index("entryId", ["entryId"]) }),
+      modules,
+    );
+    expect(await older.run((ctx) => applyRosterSnapshot(ctx, snapshot([{}])))).toEqual({
+      added: 1,
+      updated: 0,
+      removed: 0,
+    });
   });
 
   test("rosterEntryForUser resolves by claim, then user id, then email or alt email", async () => {
@@ -231,6 +260,67 @@ describe("fetchGroveRoster", () => {
     expect(mirrored.filter((entry) => entry.firstSeason === true).map((entry) => entry.name)).toEqual([
       "rookie",
     ]);
+  });
+
+  // Trellis assigns season-plan tasks to whoever holds a handbook position.
+  test("mirrors lead roles only when the app asks, keeping known keys", async () => {
+    vi.stubEnv("GROVE_SITE_URL", "https://grove.convex.site");
+    vi.stubEnv("GROVE_APP_KEY", "grove_abc");
+    const person = (id: string, leadRoles?: unknown) => ({
+      id,
+      name: id,
+      email: `${id}@x`,
+      altEmails: [],
+      role: "lead",
+      year: 2027,
+      additionalGroups: [],
+      proposedDeletion: false,
+      ...(leadRoles === undefined ? null : { leadRoles }),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            year: 2027,
+            years: [2027],
+            entries: [
+              person("captain", ["strategy_lead", "captain", "captain"]),
+              person("newer", ["outreach_coordinator", "software_scouting_lead"]),
+              person("unknownOnly", ["role_from_the_future"]),
+              person("none", []),
+              person("garbled", "captain"),
+              person("member"),
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+    // Not asked for: dropped even though the Grove sent it, so an app whose
+    // applySnapshot validator has no leadRoles keeps syncing.
+    for (const entry of (await fetchGroveRoster()).entries) {
+      expect(Object.keys(entry)).not.toContain("leadRoles");
+    }
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).not.toContain("include");
+
+    const snapshot = await fetchGroveRoster(undefined, { include: ["leadRoles"] });
+    expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain("include=leadRoles");
+    const byName = Object.fromEntries(snapshot.entries.map((entry) => [entry.name, entry]));
+    expect(byName.captain.leadRoles).toEqual(["captain", "strategy_lead"]);
+    expect(byName.newer.leadRoles).toEqual(["software_scouting_lead"]);
+    for (const name of ["unknownOnly", "none", "garbled", "member"]) {
+      expect(Object.keys(byName[name])).not.toContain("leadRoles");
+    }
+
+    const t = convexTest(schema, modules);
+    await t.run((ctx) => applyRosterSnapshot(ctx, snapshot));
+    const mirrored = await t.run((ctx) => rosterForYear(ctx, 2027));
+    expect(
+      Object.fromEntries(
+        mirrored.filter((entry) => entry.leadRoles).map((entry) => [entry.name, entry.leadRoles]),
+      ),
+    ).toEqual({ captain: ["captain", "strategy_lead"], newer: ["software_scouting_lead"] });
   });
 
   test("surfaces a failed request", async () => {

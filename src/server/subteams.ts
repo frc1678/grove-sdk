@@ -34,6 +34,50 @@ export const OUTREACH_LEADS_GROUP = "Outreach Leads";
 // a team when it shuffles the teams.
 export const CLEAN_LEADS_GROUP = "Clean Leads";
 
+// The team handbook's Student Leadership positions, in the handbook's order.
+// The Grove's Admin roster records which of these each person holds in a
+// season, and apps read them off the roster mirror (`leadRoles`, opt-in —
+// see OptionalRosterField). Outreach coordinators are deliberately not here.
+//
+// A lead role says who does a job (who owns a season-plan task, say); it
+// grants no permissions anywhere. Access still comes from the roster role and
+// the Leadership group (LEADERSHIP_GROUP).
+//
+// `key` is the stable handle the Grove stores and apps compare against;
+// `name` is for display and may be reworded.
+export const LEAD_ROLES = [
+  { key: "captain", name: "Captain" },
+  { key: "hardware_design_lead", name: "Hardware Design Lead" },
+  { key: "hardware_fabrication_lead", name: "Hardware Fabrication Lead" },
+  { key: "hardware_electrical_lead", name: "Hardware Electrical Lead" },
+  { key: "software_robot_lead", name: "Software Robot Lead" },
+  { key: "software_scouting_lead", name: "Software Scouting Lead" },
+  { key: "strategy_lead", name: "Strategy Lead" },
+  { key: "business_media_lead", name: "Business & Media Lead" },
+  { key: "impact_award_lead", name: "Impact Award Lead" },
+] as const satisfies readonly { key: string; name: string }[];
+
+export type LeadRoleKey = (typeof LEAD_ROLES)[number]["key"];
+
+const LEAD_ROLE_NAMES: ReadonlyMap<string, string> = new Map(
+  LEAD_ROLES.map((role) => [role.key, role.name]),
+);
+
+export function isLeadRoleKey(s: string): s is LeadRoleKey {
+  return LEAD_ROLE_NAMES.has(s);
+}
+
+export function leadRoleName(key: LeadRoleKey): string {
+  return LEAD_ROLE_NAMES.get(key) ?? key;
+}
+
+// Known keys only, each once, in LEAD_ROLES order. Unknown keys (a role a
+// newer Grove added, or a typo) are dropped rather than failing a sync.
+export function normalizeLeadRoles(keys: readonly string[]): LeadRoleKey[] {
+  const held = new Set(keys);
+  return LEAD_ROLES.map((role) => role.key).filter((key) => held.has(key));
+}
+
 // Groups derived from a person's roster role rather than assigned. Coaches
 // are a role already, so apps address them without a duplicate checkbox.
 export const ROLE_GROUPS = ["Coaches"] as const;
