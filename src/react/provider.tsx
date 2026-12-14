@@ -25,6 +25,7 @@ import { ReportProvider } from "../report";
 import { GroveUsage } from "../usage/GroveUsage";
 import { SandboxConvexClient } from "../sandbox/client";
 import { groveApi, type Me } from "./api";
+import { tokenIsUsable } from "./session";
 import { suppressUnloadPrompts } from "./unloadPrompt";
 
 // One provider gives an app both halves of the Grove contract:
@@ -229,19 +230,40 @@ function GroveAuthCapture({
   );
 }
 
+// How long the app client waits for the Grove to produce a new token before
+// going on with the one it has.
+const TOKEN_WAIT_MS = 8000;
+
 // What ConvexProviderWithAuth asks of an identity provider: loading state,
 // signed-in state, and a way to get the current (or a fresh) token. The
 // Grove's provider rotates the JWT before it expires, so "fresh" usually
 // means "the one we already have"; when the app deployment rejects a token,
 // wait briefly for the rotation to land.
+//
+// The app client does not wait for the Grove's deployment to confirm the
+// session before it starts. A token already on the device (someone coming
+// back to the app) is handed over as soon as it is read, so the app's
+// sign-in and its first queries leave in one message, at the same moment
+// the Grove's client is doing its own handshake. Waiting for the Grove
+// first put two more round trips in front of every page load. The app
+// deployment verifies the token itself either way, and once the Grove has
+// answered, its answer is the one that counts: a refused session is signed
+// out here too.
 /** @internal Exported for tests; not re-exported from the package entry. */
 export function useGroveTokenBridge() {
-  const { isLoading, isAuthenticated, tokenRef, waitForNewToken } = useGrove();
+  const { isLoading, isAuthenticated, token, tokenRef, waitForNewToken } = useGrove();
   const fetchAccessToken = useCallback(
     async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
       const current = tokenRef.current;
-      if (!forceRefreshToken) return current;
-      return await waitForNewToken(current, 8000);
+      if (forceRefreshToken) return await waitForNewToken(current, TOKEN_WAIT_MS);
+      // A stored token past its expiry would only be refused, and the
+      // refusal costs a dropped socket. The Grove's client is already
+      // trading it for a new one, so wait for that instead. Convex holds the
+      // app's queries until this resolves.
+      if (current !== null && !tokenIsUsable(current)) {
+        return await waitForNewToken(current, TOKEN_WAIT_MS);
+      }
+      return current;
     },
     // Deliberately stable across a token rotation, which is why `token` is not
     // a dependency. ConvexProviderWithAuth keeps this callback in an effect's
@@ -255,9 +277,14 @@ export function useGroveTokenBridge() {
     // still flip isAuthenticated, which re-runs Convex's effect as it should.
     [tokenRef, waitForNewToken],
   );
+  // While the Grove is still making up its mind, a stored token stands in
+  // for its answer. Both values are the same before and after the Grove
+  // confirms, so confirming re-runs nothing.
+  const hasSession = isAuthenticated || (isLoading && token !== null);
+  const stillLoading = isLoading && token === null;
   return useMemo(
-    () => ({ isLoading, isAuthenticated, fetchAccessToken }),
-    [isLoading, isAuthenticated, fetchAccessToken],
+    () => ({ isLoading: stillLoading, isAuthenticated: hasSession, fetchAccessToken }),
+    [stillLoading, hasSession, fetchAccessToken],
   );
 }
 
