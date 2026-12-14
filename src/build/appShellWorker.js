@@ -19,7 +19,7 @@
 // The cost of the second rule: a new deploy is picked up one launch late.
 // The launch after a deploy still shows the previous build, fetches the new
 // page and its files in the background, and the launch after that runs
-// them. Data is never served from here; Convex traffic is a websocket to
+// them. A reload is the exception: it waits for the current page. Data is never served from here; Convex traffic is a websocket to
 // another origin and never reaches this file.
 //
 // Every Grove app shares one origin, and so one set of caches: the cache is
@@ -129,10 +129,19 @@ async function assetFromCache(request) {
   return response;
 }
 
+// A reload is someone asking for the newest page (the reload button, pull to
+// refresh, an app's own "updated, reload" prompt), and is the one page load
+// worth the network: it gets the current build, and the device's copy only
+// if the network fails. The browser marks a reload's request "no-cache".
+function isReload(request) {
+  return request.cache === "no-cache" || request.cache === "reload";
+}
+
 async function shellFromCache(event) {
   const cache = await caches.open(CACHE);
   const cached = await cache.match(SHELL);
   const fresh = refreshShell().catch(() => null);
+  if (isReload(event.request)) return (await fresh) ?? cached ?? fetch(event.request);
   if (cached !== undefined) {
     event.waitUntil(fresh);
     return cached;

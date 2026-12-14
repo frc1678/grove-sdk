@@ -112,9 +112,12 @@ function browser(source: string, site: Record<string, () => any>, existingCaches
     await Promise.all(waits);
     return result;
   }
-  const get = (path: string, how: { mode?: string; destination?: string; method?: string } = {}) =>
-    dispatch("fetch", { request: { url: `${ORIGIN}${path}`, method: how.method ?? "GET", mode: how.mode ?? "cors", destination: how.destination ?? "" } });
-  return { stores, fetched, dispatch, get, page: (path: string) => get(path, { mode: "navigate", destination: "document" }) };
+  const get = (path: string, how: { mode?: string; destination?: string; method?: string; cache?: string } = {}) =>
+    dispatch("fetch", {
+      request: { url: `${ORIGIN}${path}`, method: how.method ?? "GET", mode: how.mode ?? "cors", destination: how.destination ?? "", cache: how.cache ?? "default" },
+    });
+  const page = (path: string, cache?: string) => get(path, { mode: "navigate", destination: "document", cache });
+  return { stores, fetched, dispatch, get, page, reload: (path: string) => page(path, "no-cache") };
 }
 
 const SITE = {
@@ -151,6 +154,18 @@ describe("the app shell worker", () => {
     expect((await sw.page("/chime/")).body).toBe(PAGE);
     expect((await sw.page("/chime/")).body).toContain("index-def.js");
     expect(sw.stores.get(CACHE)!.has(`${ORIGIN}/chime/assets/index-def.js`)).toBe(true);
+  });
+
+  test("a reload gets the current build, and the device's copy only when the network is gone", async () => {
+    const site: Record<string, () => any> = { ...SITE };
+    const sw = browser(appShellWorker(), site);
+    await sw.dispatch("install");
+    site[`${ORIGIN}/chime/`] = () => response(PAGE.replaceAll("abc", "def"), "text/html");
+    site[`${ORIGIN}/chime/assets/index-def.js`] = () => response("js2", "text/javascript");
+    site[`${ORIGIN}/chime/assets/index-def.css`] = () => response("css2", "text/css");
+    expect((await sw.reload("/chime/events")).body).toContain("index-def.js");
+    for (const url of Object.keys(site)) delete site[url];
+    expect((await sw.reload("/chime/events")).body).toContain("index-def.js");
   });
 
   test("a page that names a file the server no longer has is not kept", async () => {

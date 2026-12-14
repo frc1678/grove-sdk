@@ -567,7 +567,8 @@ export default defineConfig({
 
 The worker serves the cached page at once and fetches a fresh one behind
 it, so **a deploy is picked up one launch late**: the launch after a deploy
-still runs the previous build. It never holds data. Paths under the app's
+still runs the previous build. A reload (the browser's, or an app's own
+"updated, reload" prompt) is the exception and waits for the current page. It never holds data. Paths under the app's
 base that are not pages of the app must be named, or the worker answers
 them with the app's own page: `groveAppShell({ except: ["packing/",
 "oauth/"] })` for a static page in `public/` or an HTTP route the browser is
