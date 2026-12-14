@@ -86,6 +86,7 @@ roster entry id (strings).
 | --- | --- |
 | `GroveProvider` | Wires the Grove's Convex client (sign-in, session) and the app's own client, handing the Grove's token to the latter; also wraps the app in the report provider (below) |
 | `RequireSignedIn` | Redirects signed-out visitors to the Grove's `/sign-in?next=` (a local form in dev), shows pending/archived accounts a holding page. Someone returning with a session on the device is let in at once: children mount as soon as an unexpired stored token is read (`when="stored"` also mounts on an expired one while the Grove replaces it, for an app with a cached first screen; `when="verified"` is the old gate, which waits for both deployments and `users.me`), and the app client holds their queries until the token has been sent, so `useQuery` is `undefined` a moment longer rather than ever running signed out. Once the app backend has accepted the token, children stay mounted through a brief unauthenticated blip such as a JWT rotation; it only reports a problem if that lasts `AUTH_PROBLEM_DELAY_MS` (3 s) |
+| `useCachedQuery(query, args, { revive? })` | `useQuery` on the app's deployment that returns the person's last-visit answer until the live one arrives; see [Fast launches](#fast-launches) |
 | `useMe()` | The Grove account (`users.me`); until it loads, the same account as the token describes it |
 | `useGrove()` | Both clients, auth state, `signIn`, `signOut` |
 | `useGroveQuery(groveApi.roster.list, { year })` | Live Grove queries from the browser |
@@ -546,6 +547,55 @@ would call itself `Vxx.00` and look perfectly healthy. Any workflow that
 runs `bun run build` needs `fetch-depth: 0`; `resolveGroveVersion` prints a
 warning when it finds itself in a shallow clone rather than letting the
 label lie quietly.
+
+## Fast launches
+
+Two things make opening an app quick, and an app turns each on itself.
+
+**The app's own files, kept on the device.** `groveAppShell()` puts a
+service worker in the production build and has `GroveProvider` register it,
+so a launch draws from the device instead of waiting for the page and its
+script to come through the network:
+
+```ts
+import { groveAppShell } from "@frc1678/grove-sdk/build"
+
+export default defineConfig({
+  plugins: [react(), tailwindcss(), groveAppShell()],
+})
+```
+
+The worker serves the cached page at once and fetches a fresh one behind
+it, so **a deploy is picked up one launch late**: the launch after a deploy
+still runs the previous build. It never holds data. Paths under the app's
+base that are not pages of the app must be named, or the worker answers
+them with the app's own page: `groveAppShell({ except: ["packing/",
+"oauth/"] })` for a static page in `public/` or an HTTP route the browser is
+sent to (`api/` is always excepted, and so is any path ending in a file
+extension). An app that registers a service worker of its own at its base
+cannot also use this one; the build fails if `public/sw.js` exists. The
+plugin also paints the theme's page background from `index.html`, so a
+launch does not flash white on its way to a dark page.
+
+**The first screen's last answer, kept on the device.** `useCachedQuery`
+is `useQuery` that returns what the same person saw on their last visit
+until the live answer arrives, then the live answer:
+
+```tsx
+const events = useCachedQuery(api.events.upcoming, { nowMs: todayMs }, {
+  // Optional: drop what time alone has made wrong.
+  revive: (seen) => seen.filter((event) => event.startMs >= todayMs),
+})
+```
+
+Use it for what a landing page shows first, where a stale answer is
+corrected within a moment and cannot be acted on wrongly; not as a general
+replacement for `useQuery`. One answer is kept per query, not per set of
+arguments, so it does not suit a query whose arguments pick a document.
+Answers are stored per app, build and person, dropped on sign-out, never
+written in tutorial mode, and skipped when larger than about 200 KB. Add
+`<RequireSignedIn when="stored">` to draw them while an expired token is
+still being replaced.
 
 ## The home-screen icon
 
