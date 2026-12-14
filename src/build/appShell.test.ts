@@ -36,6 +36,19 @@ describe("groveAppShell", () => {
     expect(readFileSync(join(dist, script!), "utf8")).toMatch(/shell=["'`]\/chime\/["'`]/);
   });
 
+  test("the page names the build's lazy parts too, so the worker keeps the whole build", async () => {
+    const root = app({ "lazy.js": "export const heavy = 1;" });
+    writeFileSync(join(root, "main.js"), 'globalThis.shell = __GROVE_APP_SHELL__; import("./lazy.js");');
+    await build({ root, base: "/chime/", logLevel: "silent", plugins: [groveAppShell()] });
+    const html = readFileSync(join(root, "dist", "index.html"), "utf8");
+    const lazy = /<link rel="grove-shell-asset" href="(\/chime\/assets\/lazy-[^"]+\.js)">/.exec(html)?.[1];
+    expect(lazy).toBeDefined();
+    expect(existsSync(join(root, "dist", lazy!.replace("/chime/", "")))).toBe(true);
+    // The entry script is already named by its own tag, once.
+    const entry = /src="(\/chime\/assets\/index-[^"]+\.js)"/.exec(html)![1]!;
+    expect(html.split(entry).length - 1).toBe(1);
+  });
+
   test("the dev server gets no base, so nothing is registered there", () => {
     const plugin = groveAppShell() as unknown as { config: (config: object, env: { command: string }) => { define: Record<string, string> } };
     expect(plugin.config({ base: "/chime/" }, { command: "serve" }).define.__GROVE_APP_SHELL__).toBe('""');
@@ -168,16 +181,30 @@ describe("the app shell worker", () => {
     expect((await sw.reload("/chime/events")).body).toContain("index-def.js");
   });
 
-  test("a page that names a file the server no longer has is not kept", async () => {
+  test("a page that names a file the server does not have is not kept: launches stay on the whole copy", async () => {
     const site: Record<string, () => any> = { ...SITE };
     const sw = browser(appShellWorker(), site);
     await sw.dispatch("install");
     // Static hosting answers the missing script with the page itself.
     site[`${ORIGIN}/chime/`] = () => response(PAGE.replaceAll("abc", "gone"), "text/html");
     site[`${ORIGIN}/chime/assets/index-gone.js`] = () => response(PAGE, "text/html");
-    site[`${ORIGIN}/chime/assets/index-gone.css`] = () => response(PAGE, "text/html");
+    site[`${ORIGIN}/chime/assets/index-gone.css`] = () => response("css", "text/css");
     await sw.page("/chime/");
     expect(sw.stores.get(CACHE)!.has(`${ORIGIN}/chime/assets/index-gone.js`)).toBe(false);
+    expect((await sw.page("/chime/")).body).toBe(PAGE);
+  });
+
+  test("files beyond the current build's are dropped oldest first, past a build's worth of spares", async () => {
+    const site: Record<string, () => any> = { ...SITE };
+    const sw = browser(appShellWorker(), site);
+    await sw.dispatch("install");
+    const store = sw.stores.get(CACHE)!;
+    for (let n = 0; n < 70; n += 1) store.set(`${ORIGIN}/chime/assets/old-${n}.js`, response("old", "text/javascript"));
+    await sw.page("/chime/");
+    const kept = [...store.keys()].filter((url) => url.includes("/assets/old-"));
+    expect(kept.length).toBe(60);
+    expect(kept[0]).toContain("old-10.js");
+    expect(store.has(`${ORIGIN}/chime/assets/index-abc.js`)).toBe(true);
   });
 
   test("the API, excepted paths, files opened as pages, writes and other apps are left to the network", async () => {

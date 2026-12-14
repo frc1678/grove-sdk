@@ -65,35 +65,44 @@ function assetUrlsIn(html) {
   return [...urls];
 }
 
-// How many asset files are kept. A build's first screen is a handful of
-// them, so this is several builds' worth: enough that a page still running
-// the previous build finds its own files, including the ones it loads
-// late, and small enough not to grow for ever.
-const MAX_ASSETS = 60;
+// How many asset files are kept beyond the ones the current page names: at
+// least this many, and at least one more build's worth, so a page still
+// running the previous build finds its own files. Not for ever.
+const SPARE_ASSETS = 60;
 
-// Fetch the current page, keep it, and make sure every file it names is on
-// the device too, so the launch that first runs a new build does not wait
-// on the network either.
+// Fetch the current page and keep it, but only once every file it names is
+// on the device. The page names the whole build (groveAppShell lists the
+// lazy parts too), so a cached page can always run all of itself: with no
+// network, and after a later deploy has taken its files off the server.
 async function refreshShell() {
   const response = await fetch(SHELL, { cache: "no-cache", credentials: "same-origin" });
   if (!isGoodShell(response)) return null;
   const cache = await caches.open(CACHE);
   const wanted = assetUrlsIn(await response.clone().text());
-  await Promise.all(
+  const have = await Promise.all(
     wanted.map(async (url) => {
-      if ((await cache.match(url)) !== undefined) return;
-      const asset = await fetch(url, { credentials: "same-origin" });
-      if (isGoodAsset(asset)) await cache.put(url, asset);
+      if ((await cache.match(url)) !== undefined) return true;
+      try {
+        const asset = await fetch(url, { credentials: "same-origin" });
+        if (!isGoodAsset(asset)) return false;
+        await cache.put(url, asset);
+        return true;
+      } catch {
+        return false;
+      }
     }),
   );
-  // Only once its files are in: a cached page must never name a file that
-  // is neither on the device nor, after a later deploy, on the server.
+  // A page with a file missing is served this once and not kept: the copy
+  // already on the device, whole, stays the one launches start from.
+  if (have.includes(false)) return response;
   await cache.put(SHELL, response.clone());
   // Oldest first, which is the order the cache lists them in, and never a
   // file the page just cached names.
   const assets = (await cache.keys()).filter((request) => new URL(request.url).pathname.startsWith(ASSETS));
-  for (const request of assets.slice(0, Math.max(0, assets.length - MAX_ASSETS))) {
-    if (!wanted.includes(request.url)) await cache.delete(request);
+  const spare = Math.max(SPARE_ASSETS, wanted.length);
+  const others = assets.filter((request) => !wanted.includes(request.url));
+  for (const request of others.slice(0, Math.max(0, others.length - spare))) {
+    await cache.delete(request);
   }
   return response;
 }

@@ -17,6 +17,8 @@ import { fileURLToPath } from "node:url";
 //
 //   - holds sw.js, the service worker (./appShellWorker.js says what it
 //     caches and what that costs: a deploy is picked up one launch late);
+//   - names every script and stylesheet of the build in index.html, so the
+//     worker keeps the whole build, lazy parts included;
 //   - tells GroveProvider to register it, through the __GROVE_APP_SHELL__
 //     constant, so the app's main.tsx does not change;
 //   - paints the Grove theme's page background from index.html itself, so
@@ -64,16 +66,33 @@ export function appShellBackgroundCss() {
   return `html { background: ${SHELL_BACKGROUND.light}; } @media (prefers-color-scheme: dark) { html { background: ${SHELL_BACKGROUND.dark}; } }`;
 }
 
+export const SHELL_ASSET_REL = "grove-shell-asset";
+
+// One <link> per script and stylesheet under assets/ that the page does not
+// already name.
+export function shellAssetLinks(fileNames, html, base) {
+  return fileNames
+    .filter((name) => name.startsWith("assets/") && /\.(?:js|css)$/.test(name))
+    .map((name) => `${base}${name}`)
+    .filter((href) => !html.includes(`"${href}"`))
+    .sort()
+    .map((href) => `<link rel="${SHELL_ASSET_REL}" href="${href}">`)
+    .join("");
+}
+
 export function groveAppShell(options = {}) {
   let root = process.cwd();
   let building = false;
+  let base = "/";
   return {
     name: "grove-app-shell",
+    // After Vite has written index.html into the bundle (generateBundle).
+    enforce: "post",
     config(config, { command }) {
       building = command === "build";
       // The base the worker is registered at; "" (falsy) in dev, where
       // GroveProvider registers nothing.
-      const base = config.base ?? "/";
+      base = config.base ?? "/";
       return { define: { __GROVE_APP_SHELL__: JSON.stringify(building ? base : "") } };
     },
     configResolved(resolved) {
@@ -84,8 +103,20 @@ export function groveAppShell(options = {}) {
         throw new Error(`[grove] groveAppShell() writes ${WORKER_FILE}; delete the copy in public/.`);
       }
     },
-    generateBundle() {
+    generateBundle(_, bundle) {
       this.emitFile({ type: "asset", fileName: WORKER_FILE, source: appShellWorker(options) });
+      // Name every script and stylesheet of the build in the page, not only
+      // the ones the first screen loads. The worker keeps whatever the page
+      // names, so a cached page always has the whole of its own build on
+      // the device: a part of the app loaded later (a lazy route, a heavy
+      // library) is still there after a deploy has taken that build's files
+      // off the server. A `rel` no browser knows is never fetched by the
+      // page itself.
+      const page = bundle["index.html"];
+      if (page === undefined || page.type !== "asset") return;
+      const html = String(page.source);
+      const links = shellAssetLinks(Object.keys(bundle), html, base);
+      if (links !== "") page.source = html.replace("</head>", `${links}</head>`);
     },
     transformIndexHtml() {
       return [{ tag: "style", children: appShellBackgroundCss(), injectTo: "head-prepend" }];
