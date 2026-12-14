@@ -31,7 +31,7 @@ vi.mock("./provider", () => ({
   useGroveQuery: () => state.me,
 }));
 
-const { AUTH_PROBLEM_DELAY_MS, RequireSignedIn } = await import("./guards");
+const { AUTH_PROBLEM_DELAY_MS, RequireSignedIn, useMe } = await import("./guards");
 
 let mounts = 0;
 
@@ -204,11 +204,86 @@ describe("RequireSignedIn before any deployment has answered", () => {
     expect(childShown()).toBe(false);
   });
 
+  test("an expired stored token waits for its replacement by default", () => {
+    state.token = jwt({ status: "active", exp: Math.floor(Date.now() / 1000) - 60 });
+    const update = mount();
+    expect(childShown()).toBe(false);
+    expect(spinnerShown()).toBe(true);
+    state.token = jwt({ status: "active" });
+    update(state.app);
+    expect(childShown()).toBe(true);
+  });
+
+  test('when="stored" mounts on an expired token too', () => {
+    state.token = jwt({ status: "active", exp: Math.floor(Date.now() / 1000) - 60 });
+    render(
+      <RequireSignedIn when="stored">
+        <Child />
+      </RequireSignedIn>,
+    );
+    expect(childShown()).toBe(true);
+  });
+
+  test('when="verified" waits for the Grove, the account and the app, as the gate used to', () => {
+    const view = render(
+      <RequireSignedIn when="verified">
+        <Child />
+      </RequireSignedIn>,
+    );
+    const again = () =>
+      act(() => {
+        view.rerender(
+          <RequireSignedIn when="verified">
+            <Child />
+          </RequireSignedIn>,
+        );
+      });
+    expect(childShown()).toBe(false);
+    state.grove = { isLoading: false, isAuthenticated: true };
+    again();
+    expect(childShown()).toBe(false);
+    state.me = ACTIVE_ME;
+    again();
+    expect(childShown()).toBe(false);
+    state.app = { isLoading: false, isAuthenticated: true };
+    again();
+    expect(childShown()).toBe(true);
+    expect(mounts).toBe(1);
+  });
+
   test("the Grove refusing the session takes the page away", () => {
     const update = mount();
     state.grove = { isLoading: false, isAuthenticated: false };
     state.token = null;
     update({ isLoading: false, isAuthenticated: false });
     expect(childShown()).toBe(false);
+  });
+});
+
+describe("useMe", () => {
+  function Name() {
+    const me = useMe();
+    return <div>{me === undefined ? "nobody yet" : `${me?.name} (${me?.effectiveRole})`}</div>;
+  }
+
+  test("is the account the token describes until users.me loads, then the live one", () => {
+    state.grove = { isLoading: true, isAuthenticated: false };
+    state.me = undefined;
+    state.token = jwt({ status: "active", name: "Ada", role: "student", effectiveRole: "admin" });
+    const view = render(<Name />);
+    expect(screen.queryByText("Ada (admin)")).not.toBeNull();
+
+    state.grove = { isLoading: false, isAuthenticated: true };
+    state.me = { ...ACTIVE_ME, name: "Ada L.", effectiveRole: "lead" } as MeStub;
+    act(() => view.rerender(<Name />));
+    expect(screen.queryByText("Ada L. (lead)")).not.toBeNull();
+  });
+
+  test("is nothing for someone signed out", () => {
+    state.grove = { isLoading: false, isAuthenticated: false };
+    state.me = undefined;
+    state.token = null;
+    render(<Name />);
+    expect(screen.queryByText("nobody yet")).not.toBeNull();
   });
 });
