@@ -66,5 +66,7 @@ export function useCachedQuery<Query extends FunctionReference<"query">>(
     writeLastSeen(key, live as Value);
   }, [key, live, app]);
 
-  return live ?? seen;
+  // Not `live ?? seen`: a live null is an answer ("there is none now"), and
+  // must replace what was there last time.
+  return live !== undefined ? live : seen;
 }

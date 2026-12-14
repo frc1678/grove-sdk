@@ -67,6 +67,15 @@ describe("useCachedQuery", () => {
     expect(readLastSeen(KEY)).toEqual([3]);
   });
 
+  test("a live null is an answer, and replaces what was stored", () => {
+    writeLastSeen(KEY, [1, 2]);
+    const page = show(context(jwt("user1")));
+    live = null;
+    page.rerender();
+    expect(page.seen.at(-1)).toBeNull();
+    expect(readLastSeen(KEY)).toBeNull();
+  });
+
   test("another person's answer is never shown", () => {
     writeLastSeen(KEY, [1, 2]);
     expect(show(context(jwt("user2"))).seen.at(-1)).toBeUndefined();
