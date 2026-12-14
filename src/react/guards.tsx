@@ -3,10 +3,21 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { groveApi, type Me } from "./api";
 import { DevSignIn } from "./DevSignIn";
 import { useGrove, useGroveQuery } from "./provider";
-import { readTokenClaims } from "./session";
+import { meFromToken, readTokenClaims, tokenIsUsable } from "./session";
 
-// The signed-in Grove account (users.me), or null when signed out.
+// The signed-in Grove account (users.me), or null when signed out. Until
+// users.me has loaded, a page that mounted on a stored session (see
+// RequireSignedIn) gets the account as the token describes it, so nothing
+// inside the gate ever sees "no account yet".
 export function useMe(): Me | null | undefined {
+  const { isLoading, isAuthenticated, token } = useGrove();
+  const live = useLiveMe();
+  const claimed = useMemo(() => meFromToken(token), [token]);
+  if (live !== undefined) return live;
+  return (isLoading || isAuthenticated) && claimed !== null ? claimed : undefined;
+}
+
+function useLiveMe(): Me | null | undefined {
   const { isAuthenticated } = useGrove();
   return useGroveQuery(groveApi.users.me, isAuthenticated ? {} : "skip");
 }
@@ -41,21 +52,38 @@ export const AUTH_PROBLEM_DELAY_MS = 3000;
 // used to hold a spinner through three round trips in a row (the Grove
 // confirming the session, `users.me`, the app confirming the token) before
 // a page could even ask for its data.
+//
+// `when` says how much has to be known before children mount:
+//
+//   "session"   (default) a stored token that has not expired. Everything a
+//               page reads from the SDK is usable from its first render.
+//   "stored"    any stored token, even an expired one that the Grove is in
+//               the middle of replacing. For an app that draws something
+//               useful before any data arrives (a cached first screen):
+//               `useGrove().token` may be expired for a moment, and the
+//               app's queries wait for the replacement.
+//   "verified"  the old gate: the Grove has confirmed the session,
+//               `users.me` has loaded, and the app's deployment has
+//               accepted the token. For an app that manages its own view
+//               of whether the backend can be reached.
 export function RequireSignedIn({
   children,
   loading,
   pending,
+  when = "session",
 }: {
   children: ReactNode;
   loading?: ReactNode;
   pending?: (status: "pending" | "archived") => ReactNode;
+  when?: "session" | "stored" | "verified";
 }) {
   const { isLoading, isAuthenticated, token, signInPath } = useGrove();
   // The app client's own view: it only counts as signed in once the app
   // deployment has verified the Grove's token.
   const appAuth = useConvexAuth();
-  const me = useMe();
+  const me = useLiveMe();
   const isDev = import.meta.env.DEV;
+  const usable = useMemo(() => token !== null && tokenIsUsable(token), [token]);
   const claimedStatus = useMemo(() => readTokenClaims(token)?.status, [token]);
 
   // Set during render, like the provider's tokenRef, so a rotation that lands
@@ -86,6 +114,14 @@ export function RequireSignedIn({
   // Nothing on the device to go on yet (the token is still being read, or
   // this is the moment after signing in).
   if (token === null) {
+    return <>{loading ?? <Spinner />}</>;
+  }
+  // The Grove has not answered yet: whether the stored token is enough
+  // depends on what the app asked for.
+  if (isLoading && (when === "verified" || (when === "session" && !usable))) {
+    return <>{loading ?? <Spinner />}</>;
+  }
+  if (when === "verified" && (me === undefined || appAuth.isLoading)) {
     return <>{loading ?? <Spinner />}</>;
   }
   // The live account once it has loaded; until then, what the Grove wrote

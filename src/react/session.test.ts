@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { readTokenClaims, tokenIsUsable, TOKEN_EXPIRY_LEEWAY_MS } from "./session";
+import { meFromToken, readTokenClaims, tokenIsUsable, TOKEN_EXPIRY_LEEWAY_MS } from "./session";
 
 function jwt(claims: Record<string, unknown>) {
   const bytes = new TextEncoder().encode(JSON.stringify(claims));
@@ -9,10 +9,11 @@ function jwt(claims: Record<string, unknown>) {
 
 describe("readTokenClaims", () => {
   test("reads expiry, subject and status", () => {
-    expect(readTokenClaims(jwt({ exp: 100, sub: "u|s", status: "pending", name: "Zoë ✓" }))).toEqual({
+    expect(readTokenClaims(jwt({ exp: 100, sub: "u|s", status: "pending", name: "Zoë ✓" }))).toMatchObject({
       exp: 100,
       sub: "u|s",
       status: "pending",
+      name: "Zoë ✓",
     });
   });
 
@@ -37,5 +38,30 @@ describe("tokenIsUsable", () => {
 
   test("a token the browser cannot read is left for the server to judge", () => {
     expect(tokenIsUsable("opaque", now)).toBe(true);
+  });
+});
+
+describe("meFromToken", () => {
+  test("is the account in the shape of users.me", () => {
+    expect(meFromToken(jwt({ sub: "user1|s", name: "Ada", role: "student", effectiveRole: "admin", status: "active" }))).toEqual({
+      _id: "user1",
+      _creationTime: 0,
+      name: "Ada",
+      email: undefined,
+      role: "student",
+      effectiveRole: "admin",
+      status: "active",
+      picture: undefined,
+    });
+  });
+
+  test("falls back to the stored role, and ignores a role outside the vocabulary", () => {
+    expect(meFromToken(jwt({ sub: "u|s", role: "lead" }))?.effectiveRole).toBe("lead");
+    expect(meFromToken(jwt({ sub: "u|s", role: "owner" }))?.role).toBeUndefined();
+  });
+
+  test("is null without a subject", () => {
+    expect(meFromToken(jwt({ name: "Ada" }))).toBeNull();
+    expect(meFromToken(null)).toBeNull();
   });
 });
