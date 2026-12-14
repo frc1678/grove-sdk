@@ -25,6 +25,7 @@ import { ReportProvider } from "../report";
 import { GroveUsage } from "../usage/GroveUsage";
 import { SandboxConvexClient } from "../sandbox/client";
 import { groveApi, type Me } from "./api";
+import { clearLastSeen } from "./lastSeen";
 import { tokenIsUsable } from "./session";
 import { suppressUnloadPrompts } from "./unloadPrompt";
 
@@ -52,6 +53,9 @@ export type GroveContextValue = {
   // can say which Grove it is talking to.
   groveUrl: string;
   appName: string;
+  // "V03.07", or "" for an app that passes no version. Part of the key a
+  // last-seen answer is stored under (./useCachedQuery.ts).
+  appVersion: string;
   // Where to send someone who isn't signed in. Relative by default: the
   // Grove owns /sign-in on this origin and returns to `next` afterwards.
   signInPath: string;
@@ -112,6 +116,25 @@ export const CLIENT_OPTIONS = { unsavedChangesWarning: false } as const;
 // before ConvexAuthProvider adds its listener.
 suppressUnloadPrompts();
 
+// Set by groveAppShell() in the app's vite.config.ts to the base the build
+// is served under; "" in dev, and not defined at all in an app without the
+// plugin.
+declare const __GROVE_APP_SHELL__: string | undefined;
+
+// Registers the service worker groveAppShell() put in the build, which
+// keeps the app's own files on the device so a launch does not wait on the
+// network for them.
+function registerAppShell() {
+  const base = typeof __GROVE_APP_SHELL__ === "string" ? __GROVE_APP_SHELL__ : "";
+  if (base === "" || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  const register = () => {
+    // No worker means launches go on using the network, as before.
+    void navigator.serviceWorker.register(`${base}sw.js`, { scope: base }).catch(() => undefined);
+  };
+  if (document.readyState === "complete") register();
+  else window.addEventListener("load", register, { once: true });
+}
+
 export function GroveProvider({
   groveUrl,
   appUrl,
@@ -121,6 +144,7 @@ export function GroveProvider({
   appSlug = appSlugFromBase(import.meta.env.BASE_URL),
   children,
 }: GroveProviderProps) {
+  useEffect(registerAppShell, []);
   const clients = useMemo(
     () => ({
       grove: new ConvexReactClient(groveUrl, CLIENT_OPTIONS),
@@ -136,6 +160,7 @@ export function GroveProvider({
         groveUrl={groveUrl}
         appName={appName}
         appSlug={appSlug}
+        appVersion={version ?? ""}
         signInPath={signInPath}
       >
         <GroveReport app={appSlug} version={version}>
@@ -155,6 +180,7 @@ function GroveAuthCapture({
   groveUrl,
   appName,
   appSlug,
+  appVersion,
   signInPath,
   children,
 }: {
@@ -163,12 +189,18 @@ function GroveAuthCapture({
   groveUrl: string;
   appName: string;
   appSlug: string;
+  appVersion: string;
   signInPath: string;
   children: ReactNode;
 }) {
   const { isLoading, isAuthenticated } = useConvexAuth();
   const token = useAuthToken();
-  const { signIn, signOut } = useAuthActions();
+  const { signIn, signOut: authSignOut } = useAuthActions();
+  // What the last-seen cache holds is this person's; it goes when they do.
+  const signOut = useCallback(async () => {
+    clearLastSeen();
+    await authSignOut();
+  }, [authSignOut]);
 
   // Kept current during render, not in an effect: the app client (a child)
   // runs its effects before this component's, and must see the token the
@@ -209,6 +241,7 @@ function GroveAuthCapture({
       groveUrl,
       appName,
       appSlug,
+      appVersion,
       signInPath,
       isLoading,
       isAuthenticated,
@@ -218,7 +251,7 @@ function GroveAuthCapture({
       tokenRef,
       waitForNewToken,
     }),
-    [grove, app, groveUrl, appName, appSlug, signInPath, isLoading, isAuthenticated, token, signIn, signOut, waitForNewToken],
+    [grove, app, groveUrl, appName, appSlug, appVersion, signInPath, isLoading, isAuthenticated, token, signIn, signOut, waitForNewToken],
   );
 
   return (

@@ -14,6 +14,9 @@ export {
   Spinner,
   useMe,
 } from "./guards";
+// useQuery with a head start: the answer from the person's last visit,
+// straight off the device, until the live one arrives.
+export { useCachedQuery } from "./useCachedQuery";
 export { DevSignIn } from "./DevSignIn";
 // A person's photo, or their initials.
 export { GroveAvatar, initials, type GroveAvatarSize } from "./GroveAvatar";
