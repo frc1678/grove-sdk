@@ -1,8 +1,9 @@
 import { useConvexAuth } from "convex/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { groveApi, type Me } from "./api";
 import { DevSignIn } from "./DevSignIn";
 import { useGrove, useGroveQuery } from "./provider";
+import { readTokenClaims } from "./session";
 
 // The signed-in Grove account (users.me), or null when signed out.
 export function useMe(): Me | null | undefined {
@@ -28,6 +29,18 @@ export const AUTH_PROBLEM_DELAY_MS = 3000;
 // Grove's session, a local sign-in form talks to the Grove deployment
 // directly. Pending and archived accounts see a holding page instead of
 // throwing on every query.
+//
+// Someone coming back with a session on the device is let straight in:
+// children mount as soon as the stored token is read, before either
+// deployment has answered. That is safe because of the order things happen
+// in, not because anything is skipped. The app client is given the token
+// before any child subscribes (ConvexProviderWithAuth's first effect), it
+// holds every query and mutation until the token has gone out, and the app
+// deployment still verifies it. So a page's `useQuery` is `undefined` a
+// little longer than it used to be and is never run signed out. The gate
+// used to hold a spinner through three round trips in a row (the Grove
+// confirming the session, `users.me`, the app confirming the token) before
+// a page could even ask for its data.
 export function RequireSignedIn({
   children,
   loading,
@@ -37,13 +50,13 @@ export function RequireSignedIn({
   loading?: ReactNode;
   pending?: (status: "pending" | "archived") => ReactNode;
 }) {
-  const { isLoading, isAuthenticated, signInPath } = useGrove();
+  const { isLoading, isAuthenticated, token, signInPath } = useGrove();
   // The app client's own view: it only counts as signed in once the app
-  // deployment has verified the Grove's token. Rendering children before
-  // that would fire their queries unauthenticated.
+  // deployment has verified the Grove's token.
   const appAuth = useConvexAuth();
   const me = useMe();
   const isDev = import.meta.env.DEV;
+  const claimedStatus = useMemo(() => readTokenClaims(token)?.status, [token]);
 
   // Set during render, like the provider's tokenRef, so a rotation that lands
   // between renders can't be read as a first-ever failure.
@@ -66,19 +79,33 @@ export function RequireSignedIn({
     return () => clearTimeout(timer);
   }, [appAuth.isAuthenticated, appAuth.isLoading]);
 
-  if (isLoading || (isAuthenticated && (me === undefined || appAuth.isLoading))) {
-    return <>{loading ?? <Spinner />}</>;
-  }
-  if (!isAuthenticated) {
+  // The Grove has answered and the answer is no.
+  if (!isLoading && !isAuthenticated) {
     return isDev ? <DevSignIn /> : <>{loading ?? <Spinner />}</>;
   }
-  if (me?.status === "pending" || me?.status === "archived") {
-    return <>{pending ? pending(me.status) : <PendingScreen status={me.status} />}</>;
+  // Nothing on the device to go on yet (the token is still being read, or
+  // this is the moment after signing in).
+  if (token === null) {
+    return <>{loading ?? <Spinner />}</>;
+  }
+  // The live account once it has loaded; until then, what the Grove wrote
+  // into the token, which is also what every deployment will enforce. A
+  // token that doesn't say waits for the account, as this gate always did.
+  const status = me === undefined ? claimedStatus : me?.status;
+  if (me === undefined && status === undefined) {
+    return <>{loading ?? <Spinner />}</>;
+  }
+  if (status === "pending" || status === "archived") {
+    return <>{pending ? pending(status) : <PendingScreen status={status} />}</>;
   }
   // A first-ever rejection is a real problem and says so at once. Once the app
   // deployment has accepted the token, a later `false` is a rotation until it
   // has persisted for AUTH_PROBLEM_DELAY_MS, and children stay mounted.
-  if (!appAuth.isAuthenticated && (!wasAppAuthenticated.current || authProblem)) {
+  if (
+    !appAuth.isLoading &&
+    !appAuth.isAuthenticated &&
+    (!wasAppAuthenticated.current || authProblem)
+  ) {
     return <AuthProblem />;
   }
   return <>{children}</>;

@@ -10,10 +10,20 @@ import { CLIENT_OPTIONS, GroveContext, useGroveTokenBridge, type GroveContextVal
 
 type Auth = ReturnType<typeof useGroveTokenBridge>;
 
-function harness() {
-  const tokenRef: { current: string | null } = { current: "token-1" };
+// A JWT-shaped token with the given expiry; the signature is never read.
+function jwt(expiresInSeconds: number, extra: Record<string, unknown> = {}) {
+  const payload = { sub: "user1|session1", exp: Math.floor(Date.now() / 1000) + expiresInSeconds, ...extra };
+  return `e30.${btoa(JSON.stringify(payload)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}.sig`;
+}
+
+function harness(grove: { isLoading: boolean; isAuthenticated: boolean } = { isLoading: false, isAuthenticated: true }, first: string | null = "token-1") {
+  const tokenRef: { current: string | null } = { current: first };
   const seen: Auth[] = [];
-  const waitForNewToken = async () => tokenRef.current;
+  const waits: Array<{ previous: string | null; resolve: (token: string | null) => void }> = [];
+  const waitForNewToken = (previous: string | null) =>
+    grove.isLoading
+      ? new Promise<string | null>((resolve) => waits.push({ previous, resolve }))
+      : Promise.resolve(tokenRef.current);
 
   const value = (token: string | null): GroveContextValue =>
     ({
@@ -21,8 +31,8 @@ function harness() {
       app: {},
       appName: "Test",
       signInPath: "/sign-in",
-      isLoading: false,
-      isAuthenticated: true,
+      isLoading: grove.isLoading,
+      isAuthenticated: grove.isAuthenticated,
       token,
       signIn: async () => ({ signingIn: false }),
       signOut: async () => {},
@@ -36,13 +46,23 @@ function harness() {
   }
 
   const { rerender } = render(
-    <GroveContext.Provider value={value("token-1")}>
+    <GroveContext.Provider value={value(first)}>
       <Probe />
     </GroveContext.Provider>,
   );
 
   return {
     seen,
+    waits,
+    settle(next: { isLoading: boolean; isAuthenticated: boolean }, token: string | null = tokenRef.current) {
+      grove = next;
+      tokenRef.current = token;
+      rerender(
+        <GroveContext.Provider value={value(token)}>
+          <Probe />
+        </GroveContext.Provider>,
+      );
+    },
     rotate(token: string) {
       tokenRef.current = token;
       rerender(
@@ -76,6 +96,51 @@ describe("useGroveTokenBridge", () => {
     rotate("token-2");
     expect(await fetchAccessToken({ forceRefreshToken: false })).toBe("token-2");
     expect(await fetchAccessToken({ forceRefreshToken: true })).toBe("token-2");
+  });
+});
+
+describe("useGroveTokenBridge before the Grove has answered", () => {
+  test("a stored token signs the app client in without waiting for the Grove", async () => {
+    const token = jwt(3600);
+    const { seen, settle } = harness({ isLoading: true, isAuthenticated: false }, token);
+    expect(seen.at(-1)).toMatchObject({ isLoading: false, isAuthenticated: true });
+    expect(await seen.at(-1)!.fetchAccessToken({ forceRefreshToken: false })).toBe(token);
+
+    // The Grove confirming changes nothing the app client can see, so
+    // Convex's effect does not run again and nothing remounts.
+    const before = seen.at(-1);
+    settle({ isLoading: false, isAuthenticated: true });
+    expect(seen.at(-1)).toBe(before);
+  });
+
+  test("no stored token is still loading", () => {
+    const { seen } = harness({ isLoading: true, isAuthenticated: false }, null);
+    expect(seen.at(-1)).toMatchObject({ isLoading: true, isAuthenticated: false });
+  });
+
+  test("the Grove refusing the session signs the app client out", () => {
+    const { seen, settle } = harness({ isLoading: true, isAuthenticated: false }, jwt(3600));
+    settle({ isLoading: false, isAuthenticated: false }, null);
+    expect(seen.at(-1)).toMatchObject({ isLoading: false, isAuthenticated: false });
+  });
+
+  test("an expired stored token is not sent: the app waits for its replacement", async () => {
+    const expired = jwt(-60);
+    const { seen, waits } = harness({ isLoading: true, isAuthenticated: false }, expired);
+    expect(seen.at(-1)).toMatchObject({ isLoading: false, isAuthenticated: true });
+
+    let got: string | null | undefined;
+    void seen.at(-1)!.fetchAccessToken({ forceRefreshToken: false }).then((value) => {
+      got = value;
+    });
+    await Promise.resolve();
+    expect(got).toBeUndefined();
+    expect(waits).toHaveLength(1);
+    expect(waits[0]!.previous).toBe(expired);
+
+    const fresh = jwt(3600);
+    waits[0]!.resolve(fresh);
+    await vi.waitFor(() => expect(got).toBe(fresh));
   });
 });
 
