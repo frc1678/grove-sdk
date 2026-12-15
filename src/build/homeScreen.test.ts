@@ -74,7 +74,7 @@ test("renders each icon at its own size", async () => {
 
 test("the manifest's icons are relative, so they resolve under /<slug>/", () => {
   const manifest = JSON.parse(homeScreenManifest({ name: "Chime" }));
-  expect(manifest).toMatchObject({ name: "Chime", short_name: "Chime", start_url: "./" });
+  expect(manifest).toMatchObject({ name: "Chime", short_name: "Chime", start_url: "./", scope: "/", display: "standalone" });
   expect(manifest.icons.map((icon: { src: string }) => icon.src)).toEqual(["icon-192.png", "icon-512.png"]);
 });
 
