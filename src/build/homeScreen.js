@@ -135,6 +135,15 @@ export function homeScreenManifest({ name, background = BACKGROUND, version }) {
       name,
       short_name: name,
       start_url: "./",
+      // The whole Grove, not just /<slug>/. With no scope it defaults to the
+      // app's own folder, and a phone's home-screen app treats every page
+      // outside it as a foreign site: iOS puts up a Safari address bar and
+      // toolbar. Sign-in lives at the Grove's /sign-in, so every app opened
+      // from its icon went out of scope the first time its token expired and
+      // came back wearing the bar. "/" is the origin's root, resolved
+      // against the manifest's own address.
+      scope: "/",
+      display: "standalone",
       background_color: background,
       theme_color: background,
       icons: ICONS.filter(({ fileName }) => fileName !== "apple-touch-icon.png").map(
