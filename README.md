@@ -13,7 +13,7 @@ bun add github:frc1678/grove-sdk
 
 Ships as TypeScript source (`src/`), bundled by the app's Vite and Convex
 builds. Peer dependencies: `convex`, `@convex-dev/auth`, `react`,
-`react-dom`.
+`react-dom`, `sonner`.
 
 ## `@frc1678/grove-sdk/server` — inside `convex/`
 
@@ -550,7 +550,8 @@ label lie quietly.
 
 ## Fast launches
 
-Two things make opening an app quick, and an app turns each on itself.
+Two things make opening an app quick, and an app turns each on itself. The
+update notice between them covers what the first one costs.
 
 **The app's own files, kept on the device.** `groveAppShell()` puts a
 service worker in the production build and has `GroveProvider` register it,
@@ -580,6 +581,16 @@ extension). An app that registers a service worker of its own at its base
 cannot also use this one; the build fails if `public/sw.js` exists. The
 plugin also paints the theme's page background from `index.html`, so a
 launch does not flash white on its way to a dark page.
+
+**Telling an open tab it is out of date.** `GroveShell` compares the build
+this tab runs with the one the server hands out, when the page opens, when
+someone comes back to it, and every five minutes while it is in view. Once
+they differ it shows "Chime was updated" with a Reload button, and it never
+reloads by itself. An app does nothing to get it beyond mounting sonner's
+`<Toaster />`, as the template does. Pages without the shell (a shop TV, an
+embedded panel) show nothing; one that wants it calls
+`useUpdateNotice(appName)`. Pass `updateNotice={false}` to `GroveShell` in an
+app that moves its tabs onto a new build in its own way.
 
 **The first screen's last answer, kept on the device.** `useCachedQuery`
 is `useQuery` that returns what the same person saw on their last visit

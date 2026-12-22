@@ -29,6 +29,7 @@ import {
   useTutorialLabel,
   useTutorialsBadge,
 } from "./tutorialSlot";
+import { useUpdateNotice } from "./updateNotice";
 import { GroveVersionBadge } from "./VersionBadge";
 
 // The house chrome every Grove app shares, first built in Foundry: one short
@@ -126,6 +127,10 @@ export type GroveShellProps = {
   // and offers `onLeave` instead of Sign out, and leaves out what needs a
   // Grove account: Report a problem, Help and Back to the Grove.
   guest?: GroveGuest;
+  // "Chime was updated. Reload" once a newer build is out than the one this
+  // tab runs (./updateNotice.ts). On by default; false for an app that
+  // moves its tabs onto a new build in its own way (Sim, Parent Portal).
+  updateNotice?: boolean;
   children: ReactNode;
 };
 
@@ -205,6 +210,7 @@ function Shell({
   actions,
   menu,
   guest,
+  updateNotice = true,
   children,
 }: GroveShellProps) {
   const { appName, signOut } = useGrove();
@@ -243,6 +249,7 @@ function Shell({
   }, []);
   const bp = NAV[navFrom];
   const label = name ?? appName;
+  useUpdateNotice(label, updateNotice);
   const section = sectionName(nav, pathname);
   const major = majorOf(version);
   const who = guest?.name ?? me?.name ?? me?.email ?? "Signed in";
