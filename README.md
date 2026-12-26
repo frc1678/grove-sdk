@@ -795,7 +795,9 @@ What a report carries without anyone typing it:
 - the reporter, taken by the Grove from the token — never sent by the app.
 
 When the Grove has a Sentry DSN configured, the SDK also loads Sentry (only
-then — an app on a Grove without one never downloads it). Errors are
+then — an app on a Grove without one never downloads it), about five
+seconds into the visit so it does not compete with the first screen, or at
+once if an uncaught error or a report comes first. Errors are
 captured with a release of `<slug>@<version>`, and the minute of session
 replay before a report or an error is sent with it. Sentry sees the Grove
 user id and role, never a name or email. Sending never waits on Sentry
