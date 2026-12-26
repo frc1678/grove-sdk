@@ -18,10 +18,10 @@
 //
 // The cost of the second rule: a new deploy is picked up one launch late.
 // The launch after a deploy still shows the previous build, fetches the new
-// page and its files in the background (once the page on screen has had a few
-// seconds to load its own data), and the launch after that runs them. A
-// reload is the exception: it gets the current page. Data is never served from here; Convex traffic is a websocket to
-// another origin and never reaches this file.
+// page and its files in the background, and the launch after that runs them.
+// A reload is the exception: it gets the current page. Data is never served
+// from here; Convex traffic is a websocket to another origin and never reaches
+// this file.
 //
 // Every Grove app shares one origin, and so one set of caches: the cache is
 // named for this worker's scope so that two apps never read each other's.
@@ -73,9 +73,17 @@ const SPARE_ASSETS = 60;
 
 // The page on screen comes first: its own files and its data share the
 // connection with whatever is fetched here, and on a slow one a whole build
-// arriving at the same moment holds the data back by seconds.
-const PAGE_FIRST_MS = 5000;
-const pageFirst = () => new Promise((resolve) => setTimeout(resolve, PAGE_FIRST_MS));
+// arriving at the same moment holds the data back by seconds. So a page load
+// only notes that a refresh is owed, and the page asks for it once it has
+// loaded (GroveProvider, registerAppShell). The wait is the page's because a
+// browser may stop a worker that is only waiting.
+//
+// A page may never ask: it was closed at once, it is from before this
+// arrangement, or its build is broken, which is when a refresh matters most.
+// The next page load then finds the last one's refresh still owed, and does
+// it straight away.
+const REFRESH = "grove-shell:refresh";
+const OWED = `${SHELL}?grove-shell-owed`;
 
 // Files a page has asked for and that are on their way into the cache, so
 // keepBuild does not download them a second time.
@@ -127,15 +135,43 @@ async function keepBuild(response) {
   }
 }
 
-async function refreshShell() {
+async function fetchBuild() {
   const response = await fetchShell();
-  if (response !== null) await keepBuild(response);
+  if (response === null) return;
+  await keepBuild(response);
+  await (await caches.open(CACHE)).delete(OWED);
 }
+
+// One at a time, however many tabs ask.
+let refreshing = null;
+function refreshShell() {
+  refreshing ??= fetchBuild()
+    .catch(() => null)
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+async function refreshIfOwed(cache) {
+  if ((await cache.match(OWED)) !== undefined) await refreshShell();
+  else await cache.put(OWED, new Response(""));
+}
+
+self.addEventListener("message", (event) => {
+  if (event.data === REFRESH) event.waitUntil(refreshShell());
+});
 
 self.addEventListener("install", (event) => {
   // Best effort: a failed first fill only means the next launch uses the
-  // network, as every launch did before.
-  event.waitUntil(pageFirst().then(refreshShell).catch(() => null));
+  // network, as every launch did before. A new version of this file finds a
+  // build already here, and leaves replacing it to the page.
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE);
+      if ((await cache.match(SHELL)) === undefined) await refreshShell();
+    })().catch(() => null),
+  );
   self.skipWaiting();
 });
 
@@ -177,15 +213,12 @@ function isReload(request) {
 async function shellFromCache(event) {
   const cache = await caches.open(CACHE);
   const cached = await cache.match(SHELL);
+  event.waitUntil(refreshIfOwed(cache).catch(() => null));
   if (cached !== undefined && !isReload(event.request)) {
-    event.waitUntil(pageFirst().then(refreshShell).catch(() => null));
     return cached;
   }
   const fresh = await fetchShell().catch(() => null);
-  if (fresh === null) return cached ?? fetch(event.request);
-  const copy = fresh.clone();
-  event.waitUntil(pageFirst().then(() => keepBuild(copy)).catch(() => null));
-  return fresh;
+  return fresh ?? cached ?? fetch(event.request);
 }
 
 async function imageFromCache(event) {

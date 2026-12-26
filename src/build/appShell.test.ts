@@ -127,13 +127,7 @@ function browser(source: string, site: Record<string, () => any>, existingCaches
   const stores = new Map<string, Map<string, any>>(existingCaches.map((name) => [name, new Map()]));
   const fetched: string[] = [];
   const listeners: Record<string, (event: any) => void> = {};
-  // The worker's waits end at once unless held.
   const full = { on: false };
-  const held: { on: boolean; release: (() => void)[] } = { on: false, release: [] };
-  const setTimeout = (done: () => void) => {
-    if (held.on) held.release.push(done);
-    else done();
-  };
   const self = {
     registration: { scope: `${ORIGIN}/chime/` },
     location: { origin: ORIGIN },
@@ -152,7 +146,7 @@ function browser(source: string, site: Record<string, () => any>, existingCaches
           store.set(url, value);
         },
         keys: async () => [...store.keys()].map((url) => ({ url })),
-        delete: async (request: { url: string }) => store.delete(request.url),
+        delete: async (request: { url: string } | string) => store.delete(typeof request === "string" ? request : request.url),
       };
     },
     keys: async () => [...stores.keys()],
@@ -165,7 +159,7 @@ function browser(source: string, site: Record<string, () => any>, existingCaches
     if (answer === undefined) throw new Error(`offline: ${url}`);
     return answer();
   };
-  vm.runInNewContext(source, { self, caches, fetch, setTimeout, URL, Set, Map, Promise, JSON, Math, RegExp });
+  vm.runInNewContext(source, { self, caches, fetch, Response, URL, Set, Map, Promise, JSON, Math, RegExp });
 
   // What the page is handed, and separately the work that goes on behind it.
   async function begin(type: string, event: Record<string, unknown> = {}) {
@@ -187,7 +181,7 @@ function browser(source: string, site: Record<string, () => any>, existingCaches
   const page = (path: string, cache?: string) => get(path, { mode: "navigate", destination: "document", cache });
   const load = (path: string, cache = "default") =>
     begin("fetch", { request: { url: `${ORIGIN}${path}`, method: "GET", mode: "navigate", destination: "document", cache } });
-  return { stores, fetched, full, held, load, dispatch, get, page, reload: (path: string) => page(path, "no-cache") };
+  return { stores, fetched, full, load, dispatch, get, page, ask: () => dispatch("message", { data: "grove-shell:refresh" }), reload: (path: string) => page(path, "no-cache") };
 }
 
 const SITE = {
@@ -222,6 +216,7 @@ describe("the app shell worker", () => {
     site[`${ORIGIN}/chime/assets/index-def.js`] = () => response("js2", "text/javascript");
     site[`${ORIGIN}/chime/assets/index-def.css`] = () => response("css2", "text/css");
     expect((await sw.page("/chime/")).body).toBe(PAGE);
+    await sw.ask();
     expect((await sw.page("/chime/")).body).toContain("index-def.js");
     expect(sw.stores.get(CACHE)!.has(`${ORIGIN}/chime/assets/index-def.js`)).toBe(true);
   });
@@ -234,6 +229,7 @@ describe("the app shell worker", () => {
     site[`${ORIGIN}/chime/assets/index-def.js`] = () => response("js2", "text/javascript");
     site[`${ORIGIN}/chime/assets/index-def.css`] = () => response("css2", "text/css");
     expect((await sw.reload("/chime/events")).body).toContain("index-def.js");
+    await sw.ask();
     for (const url of Object.keys(site)) delete site[url];
     expect((await sw.reload("/chime/events")).body).toContain("index-def.js");
   });
@@ -241,7 +237,7 @@ describe("the app shell worker", () => {
   test.each([
     ["a launch", "default", []],
     ["a reload", "no-cache", [`${ORIGIN}/chime/`]],
-  ])("%s is not made to share the connection: the build's files wait until the page has had its turn", async (_, cache, first) => {
+  ])("%s is not made to share the connection: the build's files wait until the page asks", async (_, cache, first) => {
     const site: Record<string, () => any> = { ...SITE };
     const sw = browser(appShellWorker(), site);
     await sw.dispatch("install");
@@ -249,16 +245,44 @@ describe("the app shell worker", () => {
     site[`${ORIGIN}/chime/assets/index-def.js`] = () => response("js2", "text/javascript");
     site[`${ORIGIN}/chime/assets/index-def.css`] = () => response("css2", "text/css");
     sw.fetched.length = 0;
-    sw.held.on = true;
     const { result, behind } = await sw.load("/chime/", cache);
     expect(result.body).toContain(cache === "default" ? "index-abc.js" : "index-def.js");
+    await behind;
     expect(sw.fetched).toEqual(first);
     // The page's own request for its script, meanwhile, is not repeated.
     await sw.get("/chime/assets/index-def.js", { destination: "script" });
-    for (const release of sw.held.release) release();
-    await behind;
+    await sw.ask();
     expect(sw.fetched.filter((url) => url.endsWith("index-def.js"))).toHaveLength(1);
     expect(sw.stores.get(CACHE)!.get(`${ORIGIN}/chime/`).body).toContain("index-def.js");
+  });
+
+  // Pages from before this arrangement, closed at once, or too broken to run.
+  test("a page that never asks delays the next build by one more launch, not for good", async () => {
+    const site: Record<string, () => any> = { ...SITE };
+    const sw = browser(appShellWorker(), site);
+    await sw.dispatch("install");
+    site[`${ORIGIN}/chime/`] = () => response(PAGE.replaceAll("abc", "def"), "text/html");
+    site[`${ORIGIN}/chime/assets/index-def.js`] = () => response("js2", "text/javascript");
+    site[`${ORIGIN}/chime/assets/index-def.css`] = () => response("css2", "text/css");
+    const launches = [];
+    for (let n = 0; n < 3; n += 1) launches.push((await sw.page("/chime/")).body.includes("index-def.js"));
+    expect(launches).toEqual([false, false, true]);
+  });
+
+  test("a new version of the worker leaves the build on the device to the page", async () => {
+    const sw = browser(appShellWorker(), SITE);
+    await sw.dispatch("install");
+    sw.fetched.length = 0;
+    await sw.dispatch("install");
+    expect(sw.fetched).toEqual([]);
+  });
+
+  test("a refresh asked for by several tabs is done once", async () => {
+    const sw = browser(appShellWorker(), SITE);
+    await sw.dispatch("install");
+    sw.fetched.length = 0;
+    await Promise.all([sw.ask(), sw.ask()]);
+    expect(sw.fetched).toEqual([`${ORIGIN}/chime/`]);
   });
 
   test("a device with no room left still gets the app's files", async () => {
@@ -277,6 +301,7 @@ describe("the app shell worker", () => {
     site[`${ORIGIN}/chime/assets/index-gone.js`] = () => response(PAGE, "text/html");
     site[`${ORIGIN}/chime/assets/index-gone.css`] = () => response("css", "text/css");
     await sw.page("/chime/");
+    await sw.ask();
     expect(sw.stores.get(CACHE)!.has(`${ORIGIN}/chime/assets/index-gone.js`)).toBe(false);
     expect((await sw.page("/chime/")).body).toBe(PAGE);
   });
@@ -287,7 +312,7 @@ describe("the app shell worker", () => {
     await sw.dispatch("install");
     const store = sw.stores.get(CACHE)!;
     for (let n = 0; n < 70; n += 1) store.set(`${ORIGIN}/chime/assets/old-${n}.js`, response("old", "text/javascript"));
-    await sw.page("/chime/");
+    await sw.ask();
     const kept = [...store.keys()].filter((url) => url.includes("/assets/old-"));
     expect(kept.length).toBe(60);
     expect(kept[0]).toContain("old-10.js");
