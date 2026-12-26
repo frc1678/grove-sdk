@@ -68,6 +68,13 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
   sent. Keep the rejection, and keep the README's "Writes outside Convex"
   advice that apps check `useTutorialMode()` for their own fetches, storage
   and cross-app clients.
+- **Tutorial sandbox: a tutorial ends with a new page** (`src/tutorials/leave.ts`),
+  never by closing the sandbox under the old one. Whatever was begun in
+  practice (a toast's Undo, a save on a timer, an open dialog) calls the
+  client after the end, when a closed sandbox sends it for real. Tried and
+  left: dismissing toasts (misses timers), remounting (misses toasts and
+  timers), tying each hook to its run (misses dialogs, and refuses real saves
+  from a callback the app kept).
 - **Tailwind:** apps must add `@source "../node_modules/@frc1678/grove-sdk/src";`
   to their CSS, or SDK components render unstyled. Keep that line in the
   README, and mention it again wherever a new styled component is documented.

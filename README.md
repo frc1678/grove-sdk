@@ -474,6 +474,20 @@ outbox, a retry loop) sees an unpractised write fail with
 `TutorialModeError`, so it must treat that as "try later", never as sent.
 Better still, pause the queue while `useTutorialMode()` is true.
 
+**Ending a tutorial loads the page again**, with the sandbox open until the
+page is gone. What was begun in practice can outlive the tutorial (a toast's
+Undo, a save on a timer, a dialog still open), and a new page has none of it.
+It waits for real saves still on their way and for the points. With no
+connection the tutorial goes on, says why, and ends by itself later. Two
+things are the app's own to handle:
+
+- Something practised must not be *stored* on the device either (an outbox,
+  `localStorage`): it would still be there after the new page.
+- Unsaved changes from before a tutorial are lost at its end, with no "Leave
+  site?" question. The list of tutorials says to save first, but only if text
+  someone typed is still in its field, or the app's own `beforeunload` warning
+  is up. An editor changed by dragging or ticking needs that warning.
+
 A client the app opens to *another* app's deployment (Parts filing a Harvest
 request, BotTok reading Retro's files) is invisible to the sandbox too. Reads
 through it are fine. A write through it must check `useTutorialMode()` and
