@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
@@ -53,6 +53,46 @@ describe("groveAppShell", () => {
     const plugin = groveAppShell() as unknown as { config: (config: object, env: { command: string }) => { define: Record<string, string> } };
     expect(plugin.config({ base: "/chime/" }, { command: "serve" }).define.__GROVE_APP_SHELL__).toBe('""');
     expect(plugin.config({ base: "/chime/" }, { command: "build" }).define.__GROVE_APP_SHELL__).toBe('"/chime/"');
+  });
+
+  // main.js uses one library and lazy.js another; both import from main's
+  // own code, the shape that renamed every file on every deploy.
+  async function deploy(message: string, build_: object = {}) {
+    const root = app({
+      "node_modules/first/index.js": "export const first = (x) => globalThis.first(x);",
+      "node_modules/later/index.js": "export const later = (x) => globalThis.later(x);",
+      "node_modules/@frc1678/grove-sdk/index.js": "export const sdk = () => globalThis.sdk('sdk-code');",
+      "lazy.js": 'import { later } from "later"; import { first } from "first"; later(first("lazy-code"));',
+    });
+    writeFileSync(
+      join(root, "main.js"),
+      `import { first } from "first"; import { sdk } from "@frc1678/grove-sdk/index.js"; first(sdk() + "${message}"); import("./lazy.js");`,
+    );
+    await build({ root, base: "/chime/", logLevel: "silent", build: build_, plugins: [groveAppShell()] });
+    const assets = join(root, "dist", "assets");
+    const files = Object.fromEntries(readdirSync(assets).map((name) => [name, readFileSync(join(assets, name), "utf8")]));
+    return { files, names: Object.keys(files), html: readFileSync(join(root, "dist", "index.html"), "utf8") };
+  }
+
+  test("a change to the app's code leaves its libraries' file, and the lazy parts using it, under the same names", async () => {
+    const before = await deploy("one");
+    const after = await deploy("two");
+    const renamed = after.names.filter((name) => !before.names.includes(name));
+    expect(renamed).toEqual([expect.stringMatching(/^index-.*\.js$/)]);
+    const vendor = after.names.find((name) => name.startsWith("vendor-"))!;
+    // Only what the first screen loads, and not the SDK.
+    expect(after.files[vendor]).toContain("globalThis.first");
+    expect(after.files[vendor]).not.toMatch(/globalThis\.later|sdk-code/);
+    // Fetched beside the entry script, not after it.
+    expect(after.html).toContain(`<link rel="modulepreload" crossorigin href="/chime/assets/${vendor}">`);
+  });
+
+  test("an app that splits its own chunks keeps its split", async () => {
+    const { names } = await deploy("one", {
+      rolldownOptions: { output: { codeSplitting: { groups: [{ name: "mine", test: /node_modules/ }] } } },
+    });
+    expect(names.some((name) => name.startsWith("mine-"))).toBe(true);
+    expect(names.some((name) => name.startsWith("vendor-"))).toBe(false);
   });
 
   test("a hand-made sw.js in public/ fails the build", async () => {
