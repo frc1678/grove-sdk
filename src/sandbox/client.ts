@@ -39,6 +39,8 @@ export class SandboxConvexClient extends ConvexReactClient {
   constructor(address: string, options?: ConvexReactClientOptions, sandbox?: SandboxOptions) {
     super(address, options);
     this.sandbox = new Sandbox(sandbox);
+    // Mutations only: an action, once sent, goes on without the page.
+    this.sandbox.saving = () => this.connectionState().inflightMutations > 0;
     this.sandbox.watching = (name) => [...(this.watched.get(name)?.values() ?? [])].map((entry) => entry.args);
     // box.read: the result the client already holds for a query the page is
     // watching. Reading does not subscribe, so an unwatched query is

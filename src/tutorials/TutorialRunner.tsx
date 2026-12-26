@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TutorialRole } from "../build/tutorialCatalog";
 import { functionName, PRACTICE_PREFIX, type Sandbox } from "../sandbox";
+import { leaveUnmounted, pageAnswers, pageIsKept, pause, reloadPage, Typed, untilSaved } from "./leave";
 import {
   findTarget,
   routePath,
@@ -46,6 +47,8 @@ export type TutorialRunnerProps = {
   allHref?: string;
   // Hands the menu a way to open the list, and "2/5" to show beside it.
   register?: (open: (() => void) | null, badge?: string) => void;
+  // How the page is loaded again when a tutorial ends. For tests.
+  reload?: () => void;
 };
 
 type Run = {
@@ -78,6 +81,8 @@ const READ_MS = 1500;
 // A typed value counts once the field has lost focus, or has not changed
 // for this long: not at the first keystroke, mid-word.
 const SETTLE_MS = 1200;
+// With no connection, how often to look whether the page can be loaded again.
+const RETRY_MS = 3000;
 
 const MODE_CLASS = "grove-tutorial-mode";
 const STYLE_ID = "grove-tutorial-style";
@@ -101,6 +106,7 @@ export function TutorialRunner({
   navigate,
   allHref,
   register,
+  reload = reloadPage,
 }: TutorialRunnerProps) {
   const offered = useMemo(() => tutorialsFor(tutorials, role), [tutorials, role]);
   const [listOpen, setListOpen] = useState(false);
@@ -117,6 +123,17 @@ export function TutorialRunner({
   const listHeading = useId();
   const elementRef = useRef<HTMLElement | null>(null);
   const lastGesture = useRef(0);
+  // stuck: asked to leave, but the page cannot be loaded again yet. kept: the
+  // device has the page, so it can be left all the same.
+  const [leaving, setLeaving] = useState<"no" | "going" | "stuck" | "kept">("no");
+  // Counts attempts to leave, so that starting another tutorial, or the
+  // runner going away, calls off the one under way.
+  const attempt = useRef(0);
+  // Finished tutorials whose points the Grove has not answered for yet.
+  const recording = useRef(0);
+  const closing = useRef<number | undefined>(undefined);
+  const typed = useMemo(() => new Typed(), []);
+  useEffect(() => typed.listen(), [typed]);
   // Read by effects that must not restart when the page or the app's
   // navigate changes: an app hands a new navigate on every render.
   const here = useRef({ pathname, navigate, completed, onComplete, me });
@@ -130,7 +147,12 @@ export function TutorialRunner({
 
   // ——— Opening the list ———
 
-  const openList = useCallback(() => setListOpen(true), []);
+  const [typedLeft, setTypedLeft] = useState(false);
+  const openList = useCallback(() => {
+    // Not during a tutorial: what is typed then is practice.
+    setTypedLeft(runRef.current === null && typed.left());
+    setListOpen(true);
+  }, [typed]);
   const hasTutorials = offered.length > 0;
   const badge = completed === undefined ? undefined : `${doneCount}/${offered.length}`;
   useEffect(() => {
@@ -154,6 +176,8 @@ export function TutorialRunner({
       setTicked(false);
       setNotice(false);
       setHidden(false);
+      setLeaving("no");
+      attempt.current += 1;
       setRun({ tutorial, index: 0, phase: "intro", first: false, recorded: "sending" });
     },
     [],
@@ -167,35 +191,71 @@ export function TutorialRunner({
   // sandbox that a ?tutorial= link had just opened.) The intro card stands
   // between starting and the first step, so the sandbox is open before
   // anyone can act.
+  //
+  // Nothing closes it again but a new page (leave.ts).
   const runningTutorial = run?.tutorial;
   useEffect(() => {
     if (runningTutorial === undefined) return;
+    window.clearTimeout(closing.current);
+    // Straight from one tutorial into the next.
+    sandbox.exit();
     sandbox.enter({
       effects: runningTutorial.effects,
       allow: runningTutorial.allow,
       setup: runningTutorial.setup,
       me: here.current.me,
     });
-    return () => sandbox.exit();
-  }, [sandbox, runningTutorial]);
+    return () => {
+      // Another tutorial, or StrictMode's second run, calls this off at once.
+      closing.current = window.setTimeout(() => {
+        attempt.current += 1;
+        void leaveUnmounted(sandbox, reload);
+      }, 0);
+    };
+  }, [sandbox, runningTutorial, reload]);
 
-  const exit = useCallback(() => {
+  const exit = useCallback(async () => {
+    const mine = ++attempt.current;
+    const off = () => attempt.current !== mine;
+    setLeaving("going");
     // A page showing a practice document has nothing left to show.
     // (Only then: a tutorial that made a practice document but stayed on
     // the list has no reason to be moved.)
-    const leave =
-      sandbox.madePracticeDocs &&
+    const onPractice = () =>
       decodeURIComponent(window.location.pathname + window.location.search).includes(PRACTICE_PREFIX);
-    const home = run?.tutorial.steps.find((item) => item.route !== undefined)?.route ?? "/";
-    setRun(null);
-    if (leave) here.current.navigate(home);
-  }, [sandbox, run]);
+    if (sandbox.madePracticeDocs && onPractice()) {
+      here.current.navigate(runRef.current?.tutorial.steps.find((item) => item.route !== undefined)?.route ?? "/");
+      await untilSaved(onPractice);
+    }
+    for (;;) {
+      // Points on their way, and real saves from before the tutorial.
+      const saved = await untilSaved(() => !off() && (recording.current > 0 || sandbox.saving()));
+      const answers = saved && !off() && (await pageAnswers());
+      if (off()) return;
+      if (answers) {
+        reload();
+        // Still here: the way out must work again.
+        await pause(RETRY_MS);
+        if (!off()) setLeaving("no");
+        return;
+      }
+      const kept = saved && (await pageIsKept());
+      if (off()) return;
+      setLeaving(kept ? "kept" : "stuck");
+      setHidden(false);
+      await pause(RETRY_MS);
+      if (off()) return;
+    }
+  }, [sandbox, reload]);
 
   const finish = useCallback((current: Run) => {
     const first = here.current.completed?.has(current.tutorial.id) !== true;
     const sent = here.current.onComplete(current.tutorial);
     setRun({ ...current, phase: "done", first, recorded: sent === undefined ? "yes" : "sending" });
     if (sent === undefined) return;
+    recording.current += 1;
+    const answered = () => void (recording.current -= 1);
+    void sent.then(answered, answered);
     void sent.then(
       (ok) => setRun((now) => (now?.tutorial.id === current.tutorial.id ? { ...now, recorded: ok ? "yes" : "no" } : now)),
       () => setRun((now) => (now?.tutorial.id === current.tutorial.id ? { ...now, recorded: "no" } : now)),
@@ -543,11 +603,12 @@ export function TutorialRunner({
           >
             <span className="min-w-0 flex-1 truncate">
               <span className="font-semibold uppercase tracking-wide">Tutorial mode</span>
-              <span> · nothing is saved</span>
+              <span>{leaving === "going" ? " · leaving…" : " · nothing is saved"}</span>
             </span>
             <button
               type="button"
-              onClick={exit}
+              onClick={() => void exit()}
+              disabled={leaving !== "no"}
               className="shrink-0 rounded px-2 py-0.5 font-semibold underline-offset-2 hover:bg-black/10 hover:underline"
             >
               Exit tutorial
@@ -662,6 +723,22 @@ export function TutorialRunner({
                     Still in tutorial mode. Try anything: nothing is saved. Exit when you're done.
                   </p>
                 )}
+                {(leaving === "stuck" || leaving === "kept") && (
+                  <div role="status" className="mt-2 rounded-md bg-amber-500/15 px-2 py-1.5 text-xs leading-relaxed text-foreground">
+                    <p>
+                      No connection, so the tutorial can't end yet. Still nothing you do is saved. It
+                      ends by itself once you're back online.
+                    </p>
+                    {leaving === "kept" && (
+                      <p className="mt-1">
+                        <button type="button" onClick={reload} className="font-semibold underline underline-offset-2">
+                          Leave now
+                        </button>
+                        : pages may stay empty until then.
+                      </p>
+                    )}
+                  </div>
+                )}
                 {notice && (
                   <p className="mt-2 rounded-md bg-amber-500/15 px-2 py-1.5 text-xs leading-relaxed text-foreground">
                     That isn't part of this tutorial, so it was skipped. Nothing was saved.
@@ -737,7 +814,8 @@ export function TutorialRunner({
                     ) : (
                       <button
                         type="button"
-                        onClick={exit}
+                        onClick={() => void exit()}
+                        disabled={leaving !== "no"}
                         className="ml-auto min-w-20 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
                       >
                         Done
@@ -748,7 +826,8 @@ export function TutorialRunner({
                 {run.phase === "free" && (
                   <button
                     type="button"
-                    onClick={exit}
+                    onClick={() => void exit()}
+                    disabled={leaving !== "no"}
                     className="ml-auto rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
                   >
                     Exit tutorial
@@ -795,6 +874,12 @@ export function TutorialRunner({
               running <strong>nothing you change is saved</strong> and nobody else sees it, so try
               things freely.
             </p>
+            {typedLeft && (
+              <p className="mt-2 rounded-lg border px-3 py-2 text-sm leading-relaxed">
+                <strong>Save your changes on this page first.</strong> The page loads again when a
+                tutorial ends, and anything not saved is lost.
+              </p>
+            )}
             <ul className="mt-3 grid gap-2">
               {offered.map((tutorial) => {
                 const done = completed?.has(tutorial.id) === true;

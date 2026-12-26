@@ -174,6 +174,10 @@ export class Sandbox {
   reader: (name: string, args: Record<string, unknown>) => unknown;
   watching: (name: string) => Record<string, unknown>[];
 
+  // Are real changes, sent before the tutorial, still waiting for an answer?
+  // Set by the client, like reader.
+  saving: () => boolean = () => false;
+
   constructor(options: SandboxOptions = {}) {
     this.passthrough = options.passthrough ?? (() => false);
     this.reader = options.reader ?? (() => undefined);
