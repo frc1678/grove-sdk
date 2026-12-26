@@ -108,8 +108,35 @@ export type GroveProviderProps = {
 // running when the Onshape panel reloads — and inside an iframe the prompt
 // blocks the host page too: Cancel leaves the panel stuck. Off for both
 // clients; a mutation lost to a closed tab is not worth that.
+//
+// A stored token the deployment accepts is kept until shortly before it
+// expires. By default Convex swaps it for a new one straight after it is
+// accepted, on every launch, and the new token makes the server run every
+// query of the page a second time, on both deployments.
 /** @internal Exported for tests. */
-export const CLIENT_OPTIONS = { unsavedChangesWarning: false } as const;
+export const CLIENT_OPTIONS = { unsavedChangesWarning: false, initialAuthTokenReuse: true } as const;
+
+// The Grove's client, which trades an expired token before connecting rather
+// than after. Convex sends whatever token it is given first, so someone back
+// after an hour (the life of a token) had their token refused, the socket
+// dropped, and only then a new one fetched and a second socket opened, with
+// both deployments' first answers waiting behind all of it.
+/** @internal Exported for tests. */
+export class GroveClient extends ConvexReactClient {
+  override setAuth(...[fetchToken, ...listeners]: Parameters<ConvexReactClient["setAuth"]>): void {
+    super.setAuth(async (args) => {
+      const token = await fetchToken(args);
+      if (args.forceRefreshToken || typeof token !== "string" || tokenIsUsable(token)) return token;
+      try {
+        return await fetchToken({ forceRefreshToken: true });
+      } catch {
+        // No network. The expired token goes out once there is one, and its
+        // refusal gets a new one, which is Convex's own way back.
+        return token;
+      }
+    }, ...listeners);
+  }
+}
 
 // @convex-dev/auth's own prompt, during a token refresh, has no option:
 // stopped before it runs (./unloadPrompt.ts). On import, so it is in place
@@ -147,7 +174,7 @@ export function GroveProvider({
   useEffect(registerAppShell, []);
   const clients = useMemo(
     () => ({
-      grove: new ConvexReactClient(groveUrl, CLIENT_OPTIONS),
+      grove: new GroveClient(groveUrl, CLIENT_OPTIONS),
       app: new SandboxConvexClient(appUrl, CLIENT_OPTIONS),
     }),
     [groveUrl, appUrl],
@@ -207,11 +234,14 @@ function GroveAuthCapture({
   // moment isAuthenticated flips.
   const tokenRef = useRef<string | null>(token);
   tokenRef.current = token;
-  const waiters = useRef<((token: string | null) => void)[]>([]);
+  // Only a different token ends a wait. The app client, a child, can start
+  // waiting in the same commit that first reads the stored token, before
+  // this effect runs for that token; it must not be handed it as the new one.
+  const waiters = useRef<{ previous: string | null; resolve: (token: string | null) => void }[]>([]);
   useEffect(() => {
     const pending = waiters.current;
-    waiters.current = [];
-    for (const resolve of pending) resolve(token);
+    waiters.current = pending.filter((waiter) => waiter.previous === token);
+    for (const waiter of pending) if (waiter.previous !== token) waiter.resolve(token);
   }, [token]);
 
   const waitForNewToken = useCallback(
@@ -222,14 +252,17 @@ function GroveAuthCapture({
           return;
         }
         const timer = setTimeout(() => {
-          waiters.current = waiters.current.filter((waiter) => waiter !== onToken);
+          waiters.current = waiters.current.filter((waiter) => waiter !== entry);
           resolve(tokenRef.current);
         }, timeoutMs);
-        const onToken = (next: string | null) => {
-          clearTimeout(timer);
-          resolve(next);
+        const entry = {
+          previous,
+          resolve: (next: string | null) => {
+            clearTimeout(timer);
+            resolve(next);
+          },
         };
-        waiters.current.push(onToken);
+        waiters.current.push(entry);
       }),
     [],
   );
@@ -285,10 +318,17 @@ const TOKEN_WAIT_MS = 8000;
 /** @internal Exported for tests; not re-exported from the package entry. */
 export function useGroveTokenBridge() {
   const { isLoading, isAuthenticated, token, tokenRef, waitForNewToken } = useGrove();
-  const fetchAccessToken = useCallback(
-    async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
+  // The token the app client was last given.
+  const handed = useRef<string | null>(null);
+  const nextToken = useCallback(
+    async (forceRefreshToken: boolean) => {
       const current = tokenRef.current;
-      if (forceRefreshToken) return await waitForNewToken(current, TOKEN_WAIT_MS);
+      if (forceRefreshToken) {
+        // The Grove may already have rotated the one the app client had.
+        // Waiting for another would take the whole of TOKEN_WAIT_MS.
+        if (current !== null && handed.current !== null && current !== handed.current) return current;
+        return await waitForNewToken(current, TOKEN_WAIT_MS);
+      }
       // A stored token past its expiry would only be refused, and the
       // refusal costs a dropped socket. The Grove's client is already
       // trading it for a new one, so wait for that instead. Convex holds the
@@ -297,6 +337,13 @@ export function useGroveTokenBridge() {
         return await waitForNewToken(current, TOKEN_WAIT_MS);
       }
       return current;
+    },
+    [tokenRef, waitForNewToken],
+  );
+  const fetchAccessToken = useCallback(
+    async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
+      handed.current = await nextToken(forceRefreshToken);
+      return handed.current;
     },
     // Deliberately stable across a token rotation, which is why `token` is not
     // a dependency. ConvexProviderWithAuth keeps this callback in an effect's
@@ -308,7 +355,7 @@ export function useGroveTokenBridge() {
     // schedules a forceRefreshToken refetch before the JWT expires, which
     // waitForNewToken answers with the rotated token. Sign-out and sign-in
     // still flip isAuthenticated, which re-runs Convex's effect as it should.
-    [tokenRef, waitForNewToken],
+    [nextToken],
   );
   // While the Grove is still making up its mind, a stored token stands in
   // for its answer. Both values are the same before and after the Grove

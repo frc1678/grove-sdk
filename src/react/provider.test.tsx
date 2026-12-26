@@ -99,6 +99,17 @@ describe("useGroveTokenBridge", () => {
   });
 });
 
+test("a token refused after the Grove has already replaced it is not waited out", async () => {
+  // isLoading makes this harness's waits hang until they are resolved.
+  const { seen, waits, settle } = harness({ isLoading: true, isAuthenticated: false }, jwt(3600));
+  const { fetchAccessToken } = seen.at(-1)!;
+  await fetchAccessToken({ forceRefreshToken: false });
+  const rotated = jwt(7200);
+  settle({ isLoading: true, isAuthenticated: false }, rotated);
+  expect(await fetchAccessToken({ forceRefreshToken: true })).toBe(rotated);
+  expect(waits).toHaveLength(0);
+});
+
 describe("useGroveTokenBridge before the Grove has answered", () => {
   test("a stored token signs the app client in without waiting for the Grove", async () => {
     const token = jwt(3600);
