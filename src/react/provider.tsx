@@ -372,9 +372,8 @@ function GroveReport({
     read();
     return watch.onUpdate(read);
   }, [grove, isAuthenticated]);
-  const user = me;
   return (
-    <ReportProvider client={grove} app={app} version={version} user={user}>
+    <ReportProvider client={grove} app={app} version={version} user={me}>
       {children}
     </ReportProvider>
   );

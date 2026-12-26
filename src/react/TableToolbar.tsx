@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { GroveMenu, GroveMenuItem, GroveMenuLabel } from "./GroveMenu";
+import { useRef, useState, type ReactNode } from "react";
+import { GroveMenu, GroveMenuItem, GroveMenuLabel, useModalDialog } from "./GroveMenu";
 
 // The toolbar over every Grove table or list worth filtering, the way
 // Notion and Airtable do it: a search box and four buttons — Filter, Sort,
@@ -289,17 +289,11 @@ export function TableToolbar({ search, filters = [], sort, group, more, count, p
 // the button from 640px. Built on <dialog> like the shell's menus.
 function FilterButton({ filters, onClearAll }: { filters: ToolbarFilter[]; onClearAll: () => void }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const [open, setOpen] = useState(false);
+  const { dialogRef, open, setOpen, close } = useModalDialog();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [top, setTop] = useState(0);
   const [left, setLeft] = useState(0);
   const count = filters.filter(isActive).length;
-
-  const close = useCallback(() => {
-    if (dialogRef.current?.open === true) dialogRef.current.close();
-    setOpen(false);
-  }, []);
 
   const show = () => {
     const rect = buttonRef.current?.getBoundingClientRect();
@@ -311,20 +305,6 @@ function FilterButton({ filters, onClearAll }: { filters: ToolbarFilter[]; onCle
     setExpanded(filters.find(isActive)?.key ?? null);
     setOpen(true);
   };
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog === null) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog === null) return;
-    dialog.addEventListener("close", close);
-    return () => dialog.removeEventListener("close", close);
-  }, [close]);
 
   const toggle = (filter: ToolbarFilter, value: string) => {
     if (filter.custom !== undefined) return;

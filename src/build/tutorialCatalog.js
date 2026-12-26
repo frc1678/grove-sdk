@@ -18,12 +18,14 @@
 //   })
 //
 // src/tutorial-catalog.ts imports defineTutorialCatalog from
-// "@frc1678/grove-sdk/tutorial-catalog", which is this file alone: the
+// "@frc1678/grove-sdk/tutorial-catalog", which is this file: the
 // /build entry pulls in git and the filesystem, and the catalog is also
 // imported by the browser.
 //
 // Plain JavaScript on purpose: Node loads this file directly from
 // node_modules, and refuses to strip types from anything under there.
+
+import { jsonAssetPlugin, text } from "./jsonAsset.js";
 
 export const TUTORIALS_FILE = "grove-tutorials.json";
 export const TUTORIALS_VERSION = 1;
@@ -40,15 +42,6 @@ export const MAX_GROUPS = 5;
 /** Identity, typed, so src/tutorial-catalog.ts gets autocompletion. */
 export function defineTutorialCatalog(tutorials) {
   return tutorials;
-}
-
-function text(value, name, max) {
-  if (typeof value !== "string") return { problem: `${name} is required and must be a string` };
-  const trimmed = value.trim();
-  if (trimmed.length < 1 || trimmed.length > max) {
-    return { problem: `${name} must be 1–${max} characters once trimmed` };
-  }
-  return { value: trimmed };
 }
 
 /**
@@ -154,23 +147,5 @@ export function groveTutorials(tutorials) {
   // Checked when vite.config.ts loads, so `vite dev` refuses a bad catalog
   // as loudly as `vite build` does.
   const body = tutorialCatalogJson(tutorials);
-  let base = "/";
-
-  return {
-    name: "grove-tutorials",
-    configResolved(config) {
-      base = config.base.endsWith("/") ? config.base : `${config.base}/`;
-    },
-    generateBundle() {
-      this.emitFile({ type: "asset", fileName: TUTORIALS_FILE, source: body });
-    },
-    // So a local Grove can read the catalog from a running app.
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if ((req.url ?? "").split("?")[0] !== `${base}${TUTORIALS_FILE}`) return next();
-        res.setHeader("Content-Type", "application/json");
-        res.end(body);
-      });
-    },
-  };
+  return jsonAssetPlugin({ name: "grove-tutorials", fileName: TUTORIALS_FILE, body });
 }

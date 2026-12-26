@@ -40,7 +40,6 @@ export type DrawState = {
   clip: Box;
   touch: boolean;
   count: number;
-  editing: boolean;
 };
 
 const CSS = `
@@ -206,7 +205,7 @@ export class CellGridUI {
       dot.style.display = show ? "block" : "none";
       if (show) Object.assign(dot.style, { left: `${at[0] - this.originX}px`, top: `${at[1] - this.originY}px` });
     });
-    const bar = state.touch && state.count > 0 && !state.editing;
+    const bar = state.touch && state.count > 0;
     this.bar.style.display = bar ? "block" : "none";
     this.toastEl.toggleAttribute("data-raised", bar);
   }
