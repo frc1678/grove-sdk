@@ -197,7 +197,9 @@ export async function loadChunk<Part>(load: () => Promise<Part>, options: LoadCh
     }
     if (signal?.aborted) return never();
 
-    const mayReload = served !== "nothing" && (unattended || (!hasTypedText() && !(await appSaysUnsaved())));
+    // Typed text last: appSaysUnsaved waits for a token refresh, and someone may
+    // type meanwhile. Nothing is awaited between here and the reload.
+    const mayReload = served !== "nothing" && (unattended || (!(await appSaysUnsaved()) && !hasTypedText()));
     if (signal?.aborted) return never();
     if (mayReload && claimReload(reloadKey(load))) {
       page.reload();

@@ -142,6 +142,24 @@ describe("groveLazy", () => {
     close();
   });
 
+  test("text typed while a token refresh is still going is not reloaded away", async () => {
+    server.build = "two";
+    let refreshing = true;
+    const library = (event: Event) => event.preventDefault();
+    window.addEventListener("beforeunload", library);
+    vi.stubGlobal("navigator", { locks: { query: async () => ({ held: refreshing ? [{ name: "__convexAuthRefreshToken" }] : [] }) } });
+    const Metrics = groveLazy(part(() => false));
+    render(<Metrics />);
+    await pass(1_000);
+    type("half a note");
+    await pass(1_000);
+    refreshing = false;
+    window.removeEventListener("beforeunload", library);
+    await pass(1_000);
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("This app was updated");
+  });
+
   test("unsaved changes do not hold back a screen nobody stands at", async () => {
     server.build = "two";
     render(<Editor />);
