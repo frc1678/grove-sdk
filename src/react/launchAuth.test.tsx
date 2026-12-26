@@ -145,7 +145,7 @@ test("an expired token goes to neither deployment: it is traded first, once", as
   expect(authenticated.map(({ token }) => token)).toEqual([refreshed[0], refreshed[0]]);
 });
 
-test("a token still good is used as it is, so no query runs a second time under a new one", async () => {
+test("a token still good is used as it is, with nothing asked of the Grove's sign-in", async () => {
   const token = jwt(3000);
   launch(token);
   await waitFor(() => expect(hosts().size).toBe(2));

@@ -111,8 +111,10 @@ export type GroveProviderProps = {
 //
 // A stored token the deployment accepts is kept until shortly before it
 // expires. By default Convex swaps it for a new one straight after it is
-// accepted, on every launch, and the new token makes the server run every
-// query of the page a second time, on both deployments.
+// accepted, on every launch: an action and a mutation on the Grove for a
+// token nobody needed. (It does not run the page's queries again: the backend
+// sees the same person with the same claims.) What the swap did give was a
+// token with the person's current role; useTokenFollowsAccount sees to that.
 /** @internal Exported for tests. */
 export const CLIENT_OPTIONS = { unsavedChangesWarning: false, initialAuthTokenReuse: true } as const;
 
