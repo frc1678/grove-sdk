@@ -7,7 +7,7 @@ import {
   untilOnline,
   type ChunkTrouble,
 } from "./loadChunk";
-import { leaveQuietly } from "./unloadPrompt";
+import { hasUnsavedWarning } from "./unloadPrompt";
 
 export type GroveLazyOptions = {
   /** For a screen nobody stands at: it recovers by itself (see loadChunk). */
@@ -127,11 +127,11 @@ const TITLE: Record<ChunkTrouble, string> = {
   stuck: "This didn't load",
 };
 
-function explain(trouble: ChunkTrouble, unattended: boolean, typed: boolean): string {
+function explain(trouble: ChunkTrouble, unattended: boolean, unsaved: boolean): string {
   if (trouble === "offline") return "It opens by itself when the connection is back.";
   if (unattended) return "It tries again by itself every minute.";
   const why = trouble === "updated" ? "Reload to get the new version." : "Try again, or reload the page.";
-  return typed ? `${why} Reloading loses what you have typed and not saved.` : why;
+  return unsaved ? `${why} Reloading loses changes you have not saved.` : why;
 }
 
 /** What groveLazy shows when a part does not load. Also for an app that calls loadChunk itself. */
@@ -140,7 +140,7 @@ export function ChunkError({ trouble, onRetry, unattended = false }: ChunkErrorP
   return (
     <div role="alert" className="flex min-h-48 flex-col items-center justify-center gap-3 p-6 text-center">
       <p className="text-lg font-semibold">{TITLE[trouble]}</p>
-      <p className="max-w-md text-sm text-balance text-muted-foreground">{explain(trouble, unattended, hasTypedText())}</p>
+      <p className="max-w-md text-sm text-balance text-muted-foreground">{explain(trouble, unattended, hasTypedText() || hasUnsavedWarning())}</p>
       {!unattended && (
         <div className="flex flex-wrap justify-center gap-2">
           {trouble !== "updated" && (
@@ -149,7 +149,7 @@ export function ChunkError({ trouble, onRetry, unattended = false }: ChunkErrorP
             </button>
           )}
           {trouble !== "offline" && (
-            <button type="button" className={button} onClick={() => leaveQuietly(() => window.location.reload())}>
+            <button type="button" className={button} onClick={() => window.location.reload()}>
               Reload
             </button>
           )}

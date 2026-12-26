@@ -695,7 +695,8 @@ files while people still have it open, and phones drop their connection.
 - if the server has a newer build, or answers and the file still will not
   load, reloads the page once. If that did not help, it says so, with Retry
   and Reload (`ChunkError`);
-- never reloads away text someone has typed: they are asked instead;
+- never reloads away text someone has typed, or an editor's unsaved changes
+  (`useUnsavedWarning`): they are asked instead;
 - while offline, says so and opens the page by itself afterwards. It never
   reloads into nothing.
 
