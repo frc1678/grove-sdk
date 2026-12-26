@@ -73,7 +73,7 @@ export function ReportProvider({ client, app, version, user, children }: ReportP
     client.query(groveApi.feedback.clientConfig, {}).then(
       ({ sentryDsn }) => {
         if (cancelled || sentryDsn === null) return;
-        void initGroveSentry({ dsn: sentryDsn, app, version, environment: import.meta.env.MODE });
+        initGroveSentry({ dsn: sentryDsn, app, version, environment: import.meta.env.MODE });
       },
       // A warning, not an error: console.error feeds the report's own error
       // buffer, and a Grove that predates feedback would otherwise leave

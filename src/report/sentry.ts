@@ -5,29 +5,81 @@
 // Loaded with import() and only once the Grove has answered with a DSN, so
 // an app on a Grove with no Sentry project — every local dev deployment,
 // for a start — never downloads a byte of it.
+//
+// Even then it waits for the page to settle. Starting a replay copies the
+// whole page and its styles in one go, which holds an old phone still for a
+// tenth of a second on a small page and a third of one on a long table, and
+// the DSN arrives at the same moment as the app's own first data. The wait
+// ends early for the two things Sentry is here for: an uncaught error, and
+// a report being sent. Uncaught errors from before it started are kept and
+// handed over when it does; the replay itself begins only then.
 
-type Sentry = typeof import("@sentry/browser");
+type Sentry = typeof import("./sentryBrowser");
+type Options = { dsn: string; app: string; version?: string; environment: string };
+
+// How long after the DSN arrives Sentry may start, and how long after that
+// it goes on looking for a moment when the page is idle.
+export const SENTRY_START_DELAY_MS = 5000;
+const IDLE_TIMEOUT_MS = 5000;
 
 let sentry: Sentry | null = null;
-let starting = false;
+let options: Options | null = null;
+let starting: Promise<void> | null = null;
+let timer: ReturnType<typeof setTimeout> | undefined;
 // Set before init finishes (users.me often resolves first), applied once
 // it has.
 let pendingUser: { id: string; role?: string } | null = null;
 
-export async function initGroveSentry({
-  dsn,
-  app,
-  version,
-  environment,
-}: {
-  dsn: string;
-  app: string;
-  version?: string;
-  environment: string;
-}): Promise<void> {
-  if (starting) return;
-  starting = true;
-  const Sentry = await import("@sentry/browser");
+const MAX_EARLY_ERRORS = 10;
+let earlyErrors: { error: unknown; type: string }[] = [];
+
+function keepEarly(error: unknown, type: string): void {
+  if (earlyErrors.length < MAX_EARLY_ERRORS) earlyErrors.push({ error, type });
+  if (options !== null) void start();
+}
+const onEarlyError = (event: ErrorEvent) => keepEarly(event.error ?? event.message, "onerror");
+const onEarlyRejection = (event: PromiseRejectionEvent) => keepEarly(event.reason, "onunhandledrejection");
+
+// At import, for the errors of the very first render.
+if (typeof window !== "undefined") {
+  window.addEventListener("error", onEarlyError);
+  window.addEventListener("unhandledrejection", onEarlyRejection);
+}
+
+export function initGroveSentry(next: Options): void {
+  if (options !== null) return;
+  options = next;
+  if (earlyErrors.length > 0) {
+    void start();
+    return;
+  }
+  timer = setTimeout(() => {
+    // Safari has no requestIdleCallback; the delay alone has to do there.
+    if (typeof requestIdleCallback === "function") {
+      requestIdleCallback(() => void start(), { timeout: IDLE_TIMEOUT_MS });
+    } else {
+      void start();
+    }
+  }, SENTRY_START_DELAY_MS);
+}
+
+// Never rejects: the app does not depend on Sentry. A download that failed
+// is tried again by the next error or report.
+function start(): Promise<void> {
+  if (options === null) return Promise.resolve();
+  clearTimeout(timer);
+  starting ??= load(options).catch((error: unknown) => {
+    starting = null;
+    console.warn("[grove] could not start Sentry", error);
+  });
+  return starting;
+}
+
+async function load({ dsn, app, version, environment }: Options): Promise<void> {
+  const Sentry = await import("./sentryBrowser");
+  // Sentry listens for itself from here on.
+  window.removeEventListener("error", onEarlyError);
+  window.removeEventListener("unhandledrejection", onEarlyRejection);
   Sentry.init({
     dsn,
     release: `${app}@${version ?? "dev"}`,
@@ -54,6 +106,10 @@ export async function initGroveSentry({
   Sentry.setTag("app", app);
   sentry = Sentry;
   applyUser();
+  for (const { error, type } of earlyErrors) {
+    Sentry.captureException(error, { mechanism: { handled: false, type: `grove.early.${type}` } });
+  }
+  earlyErrors = [];
 }
 
 // The Grove user id and role, and nothing that names the person. Most of
@@ -88,6 +144,8 @@ export async function captureGroveFeedback({
   screenshot?: Uint8Array;
   contextJson: string;
 }): Promise<string | undefined> {
+  // A report sent in the first seconds does not wait for the page to settle.
+  await start();
   if (sentry === null) return undefined;
   // captureFeedback only uploads a buffered replay itself when the source
   // is "api"; with our own source it would attach the id of a replay that
