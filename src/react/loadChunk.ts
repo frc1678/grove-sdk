@@ -1,3 +1,4 @@
+import { leaveQuietly } from "./unloadPrompt";
 import { runningEntry, servedEntry } from "./updateNotice";
 
 // Loading a part of the app that is in a file of its own, and what to do
@@ -68,7 +69,7 @@ type Reloads = Record<string, number>;
 
 /** @internal The page itself, replaced in tests. */
 export const page = {
-  reload: () => window.location.reload(),
+  reload: () => leaveQuietly(() => window.location.reload()),
 };
 
 // Which part failed, in which build. The text of `load` holds the name of

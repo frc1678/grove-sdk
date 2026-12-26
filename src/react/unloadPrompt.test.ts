@@ -20,7 +20,7 @@ describe("leave-page prompts", () => {
 
   test("installed once however often it is asked for", () => {
     let added = 0;
-    const target = { addEventListener: () => void (added += 1) };
+    const target = { addEventListener: (type: string) => void (added += type === "beforeunload" ? 1 : 0) };
     suppressUnloadPrompts(target);
     suppressUnloadPrompts(target);
     expect(added).toBe(1);

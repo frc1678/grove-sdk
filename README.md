@@ -103,6 +103,26 @@ roster entry id (strings).
 `@source "../node_modules/@frc1678/grove-sdk/src";` to your CSS so the SDK's
 screens get their classes).
 
+### Unsaved changes
+
+An editor that someone could close by accident says when it has changes to
+lose:
+
+```tsx
+useUnsavedWarning(dirty);
+```
+
+While `dirty` is true the browser asks "Leave site?" before the tab is closed,
+reloaded or sent to another site. Any number of editors can use it at once. Do
+not add a `beforeunload` listener instead: **it never asks**. The SDK stops
+every one of them, because the sign-in library's own asks whenever a token is
+being refreshed, and nothing tells the two apart.
+
+Pass `false` as soon as the save is done, and nothing asks. Nothing asks
+either when the SDK itself leaves the page: to sign in, or at the end of a
+tutorial. Moving between the app's own pages is the router's to guard
+(`useBlocker`).
+
 ## The app bar
 
 `GroveShell` is the header every Grove app shares, first built in Foundry. One
@@ -493,8 +513,9 @@ ends by itself later. Three things are the app's own to handle:
   starts, say "not saved" then.
 - Unsaved changes from before a tutorial are lost at its end, with no "Leave
   site?" question. The list of tutorials says to save first, but only if text
-  someone typed is still in its field, or the app's own `beforeunload` warning
-  is up. An editor changed by dragging or ticking needs that warning.
+  someone typed is still in its field, or the app says it has unsaved changes.
+  An editor changed by dragging or ticking has to say so, with
+  `useUnsavedWarning`.
 
 A client the app opens to *another* app's deployment (Parts filing a Harvest
 request, BotTok reading Retro's files) is invisible to the sandbox too. Reads

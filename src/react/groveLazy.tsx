@@ -7,6 +7,7 @@ import {
   untilOnline,
   type ChunkTrouble,
 } from "./loadChunk";
+import { leaveQuietly } from "./unloadPrompt";
 
 export type GroveLazyOptions = {
   /** For a screen nobody stands at: it recovers by itself (see loadChunk). */
@@ -148,7 +149,7 @@ export function ChunkError({ trouble, onRetry, unattended = false }: ChunkErrorP
             </button>
           )}
           {trouble !== "offline" && (
-            <button type="button" className={button} onClick={() => window.location.reload()}>
+            <button type="button" className={button} onClick={() => leaveQuietly(() => window.location.reload())}>
               Reload
             </button>
           )}

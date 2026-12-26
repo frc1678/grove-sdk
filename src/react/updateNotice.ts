@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
+import { leaveQuietly } from "./unloadPrompt";
 
 // Tells an open tab that a newer build of the app is out, with a Reload
 // button. A tab left open across a deploy keeps its old code against the
@@ -78,7 +79,7 @@ export function useUpdateNotice(appName: string, enabled = true): void {
         id: TOAST_ID,
         description: "Reload to keep everything working.",
         duration: Infinity,
-        action: { label: "Reload", onClick: () => window.location.reload() },
+        action: { label: "Reload", onClick: () => leaveQuietly(() => window.location.reload()) },
       });
     };
 
