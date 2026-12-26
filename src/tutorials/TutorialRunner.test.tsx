@@ -352,9 +352,9 @@ describe("TutorialRunner", () => {
       await pass(10);
       expect(reload).not.toHaveBeenCalled();
       expect(sandbox.active).toBe(true);
-      expect(screen.getByRole("status").textContent).toContain("No connection");
+      expect(screen.getByRole("status", { hidden: true }).textContent).toContain("No connection");
       // Nothing on the device to come back to: no way to an error page.
-      expect(screen.queryByRole("button", { name: "Leave now" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Leave now", hidden: true })).toBeNull();
       online = true;
       await pass(3100);
       expect(reload).toHaveBeenCalledTimes(1);
@@ -408,7 +408,7 @@ describe("TutorialRunner", () => {
       const sandbox = new Sandbox();
       mount(sandbox, new Set(), "lead");
       act(() => opener?.());
-      fireEvent.click(screen.getAllByRole("button", { name: "Start" })[0]);
+      fireEvent.click(screen.getAllByRole("button", { name: "Start", hidden: true })[0]);
       const seen: boolean[] = [];
       sandbox.subscribe(() => seen.push(sandbox.active));
       fireEvent.click(button("Exit tutorial"));
@@ -419,7 +419,7 @@ describe("TutorialRunner", () => {
       await pass(10_000);
       expect(reload).not.toHaveBeenCalled();
       expect(sandbox.active).toBe(true);
-      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.queryByRole("status", { hidden: true })).toBeNull();
       // Closed and opened again: an app watching for the end of a run sees it.
       expect(seen.slice(0, 2)).toEqual([false, true]);
     });
