@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { TutorialModeError } from "../../sandbox/client";
 import { parseTSV, readClipboard, toHTML, toTSV } from "./clipboard";
 import type { CellChange } from "./controller";
 import { parseNumber, parseOption } from "./parse";
@@ -196,6 +197,19 @@ describe("useCellGrid", () => {
     press("Delete");
     await vi.waitFor(() => expect(qty("a").textContent).toBe(""));
     expect(await screen.findByText(/Cleared 1 cell · 2 skipped/)).toBeDefined();
+  });
+
+  test.each([
+    ["The server said no", "Not saved: The server said no"],
+    [new TutorialModeError().message, new TutorialModeError().message],
+  ])("a refused write says it once (%s)", async (message, shown) => {
+    const onWrite = () => {
+      throw new Error(message);
+    };
+    render(<Page onWrite={onWrite} />);
+    fireEvent.pointerDown(cell("2"));
+    press("Delete");
+    await vi.waitFor(() => expect(document.querySelector(".grove-grid-toast")?.textContent).toBe(shown));
   });
 
   test("a column the layout hides is not part of the grid", () => {
