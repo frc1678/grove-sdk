@@ -604,6 +604,14 @@ embedded panel) show nothing; one that wants it calls
 `useUpdateNotice(appName)`. Pass `updateNotice={false}` to `GroveShell` in an
 app that moves its tabs onto a new build in its own way.
 
+**Saying that the connection is gone.** A page keeps what it had when the
+network drops, and old answers read like current ones. With
+`<GroveShell connectionNotice>` a line along the bottom says "No connection
+since 2:05 PM. This page may be out of date." after four seconds without the
+app's deployment, and counts changes not saved yet. It is off unless asked
+for, takes no taps and goes when the connection is back. An app with its own
+header mounts `<ConnectionNotice />` instead.
+
 **The first screen's last answer, kept on the device.** `useCachedQuery`
 is `useQuery` that returns what the same person saw on their last visit
 until the live answer arrives, then the live answer:
