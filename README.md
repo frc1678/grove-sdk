@@ -579,7 +579,10 @@ them with the app's own page: `groveAppShell({ except: ["packing/",
 sent to (`api/` is always excepted, and so is any path ending in a file
 extension). An app that registers a service worker of its own at its base
 cannot also use this one; the build fails if `public/sw.js` exists. The
-plugin also paints the theme's page background from `index.html`, so a
+plugin also puts the libraries the first screen loads in a file of their
+own, `vendor-<hash>.js`, so a deploy that changes only the app's code does not
+make every device download them again; an app that sets `codeSplitting` or
+`manualChunks` itself keeps its own split. It also paints the theme's page background from `index.html`, so a
 launch does not flash white on its way to a dark page.
 
 **Telling an open tab it is out of date.** `GroveShell` compares the build

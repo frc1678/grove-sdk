@@ -1,4 +1,4 @@
-import type { Plugin } from "vite";
+import type { Plugin, UserConfig } from "vite";
 
 export type AppShellOptions = {
   /**
@@ -17,5 +17,7 @@ export declare function appShellBackgroundCss(): string;
 export declare const SHELL_ASSET_REL: string;
 /** `<link>`s naming the build's scripts and stylesheets the page does not already name. */
 export declare function shellAssetLinks(fileNames: string[], html: string, base: string): string;
+/** Build config that keeps the first screen's libraries in a chunk of their own; {} for an app that splits its own. */
+export declare function vendorChunk(config: UserConfig): UserConfig;
 /** Emits sw.js into production builds and has GroveProvider register it. */
 export declare function groveAppShell(options?: AppShellOptions): Plugin;
