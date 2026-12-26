@@ -87,6 +87,19 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
   own copy handler, so the copied text is the grid's, not the browser
   selection's.
 
+## Getting back online (`src/react/reconnect.ts`)
+
+- Convex tries again at once only on the browser's `online` event, and only
+  while it is waiting between tries. Its listener is undocumented;
+  `reconnect.test.tsx` fails if an upgrade drops it.
+- `online` is a page-wide event. Before firing it from anywhere else, check
+  what the apps do with it: a listener should look at `navigator.onLine`.
+- A socket that hangs while connecting is worse than one refused. Convex
+  gives up on it after a minute without closing it, and Chrome queues later
+  sockets to that address behind it. Close it.
+- In a test, a client whose socket never opened does not finish `close()`
+  until that socket closes.
+
 ## Files loaded later (`src/react/loadChunk.ts`, `groveLazy.tsx`)
 
 - Static hosting answers a missing file with `index.html` and a 200, so a
