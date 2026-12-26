@@ -97,9 +97,11 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
 - A socket that hangs while connecting is worse than one refused. Convex
   gives up on it after a minute without closing it, and Chrome queues later
   sockets to that address behind it. Close it.
-- Any fixed limit on connecting cuts off a link slower than the limit for
-  good. Let the limit grow with each try it closes, and start over once a
-  socket opens.
+- Nothing tells a hung socket from a slow one, and any repeated limit on
+  connecting cuts off a link slower than the limit for good. So tries are cut
+  short only when someone comes back to the page, and twice per outage.
+  Closing them after 20 and 40 s unprompted made slow links 2 to 4 times
+  slower to connect.
 - In a test, a client whose socket never opened does not finish `close()`
   until that socket closes.
 

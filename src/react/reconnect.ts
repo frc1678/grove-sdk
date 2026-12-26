@@ -17,47 +17,42 @@ import type { ConvexReactClient } from "convex/react";
 // never more often than this however often a page is shown.
 const SPREAD_MS = 300;
 const AT_MOST_EVERY_MS = 3_000;
-// Two limits on a try that has had no answer. Both grow each time they close
-// one and start over once a socket opens, so a venue's Wi-Fi so slow that
-// connecting takes most of a minute still gets there: only so many tries are
-// cut short before one is left its full time.
-//
-// When someone comes back to the page: a try this old was most likely
-// started on a connection that is gone.
-const HUNG_MS = 4_000;
-// With nobody coming back. Convex stops waiting for a try after a minute,
-// but leaves its socket connecting, and Chrome holds every later socket to
-// that address behind it. So never sooner than Convex in the end, but always.
-const GIVE_UP_MS = 20_000;
-const CONVEX_GIVES_UP_MS = 60_000;
+// When someone comes back to the page, a try this old with no answer was most
+// likely started on a connection that is gone, and is closed for a new one.
+// Nothing tells it from a slow one, though, so only twice, the second time
+// later, until a socket opens: a venue's Wi-Fi so slow that connecting takes
+// most of a minute must still get there.
+const HUNG_MS = [4_000, 8_000];
+// With nobody coming back a try gets all the time Convex gives it, a minute.
+// Convex then starts another but leaves the old socket connecting, and
+// Chrome holds the new one behind it for minutes. So close it just after.
+const CONVEX_GAVE_UP_MS = 61_000;
 
 /** @internal The sockets a client opens, so a hung one can be given up on. */
 export function trackSockets() {
   let latest: { socket: WebSocket; startedAt: number } | null = null;
-  let hungMs = HUNG_MS;
-  let giveUpMs = GIVE_UP_MS;
+  let closedEarly = 0;
   if (typeof WebSocket === "undefined") return { webSocketConstructor: undefined, takeHung: () => null };
   class TrackedWebSocket extends WebSocket {
     constructor(url: string | URL, protocols?: string | string[]) {
       super(url, protocols);
       latest = { socket: this, startedAt: Date.now() };
       this.addEventListener("open", () => {
-        hungMs = HUNG_MS;
-        giveUpMs = GIVE_UP_MS;
+        closedEarly = 0;
       });
       setTimeout(() => {
-        if (this.readyState !== 0) return;
-        giveUpMs = Math.min(giveUpMs * 2, CONVEX_GIVES_UP_MS + 1_000);
-        this.close();
-      }, giveUpMs);
+        if (this.readyState === 0) this.close();
+      }, CONVEX_GAVE_UP_MS);
     }
   }
   return {
     webSocketConstructor: TrackedWebSocket as typeof WebSocket,
-    /** The try under way, if it is old enough to close. The next must be twice as old. */
+    /** The try under way, if it is old enough to close. */
     takeHung: () => {
-      if (latest === null || latest.socket.readyState !== 0 || Date.now() - latest.startedAt <= hungMs) return null;
-      hungMs *= 2;
+      const hungMs = HUNG_MS[closedEarly];
+      if (hungMs === undefined || latest === null || latest.socket.readyState !== 0) return null;
+      if (Date.now() - latest.startedAt <= hungMs) return null;
+      closedEarly += 1;
       return latest.socket;
     },
   };

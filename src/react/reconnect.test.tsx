@@ -113,10 +113,27 @@ test("a try that has only just begun is left to finish", async () => {
   expect(sockets).toHaveLength(before);
 });
 
-test("a hung try ends by itself with nobody touching the page", async () => {
+test("with nobody touching the page a try gets Convex's whole minute, and its socket is then closed", async () => {
   await drop("hang", 12_000);
-  await vi.advanceTimersByTimeAsync(20_000);
+  const hung = sockets.at(-1)!;
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(hung.readyState).toBe(0);
+  // Convex has started another by now. In Chrome that one waits for this one.
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(hung.readyState).toBe(3);
   expect(connected()).toBe(true);
+});
+
+test("returns to the page close two tries in an outage, not more", async () => {
+  network = "hang";
+  sockets.at(-1)!.close();
+  await vi.advanceTimersByTimeAsync(3_000);
+  const before = sockets.length;
+  for (let i = 0; i < 10; i += 1) {
+    comeBack();
+    await vi.advanceTimersByTimeAsync(5_000);
+  }
+  expect(sockets.length - before).toBe(2);
 });
 
 test("a page shown again and again asks once in three seconds", async () => {
@@ -158,19 +175,14 @@ async function untilConnected(returnsMs?: number) {
   return Infinity;
 }
 
-test.each([25_000, 45_000, 58_000])("a link that takes %i ms to answer still connects, with or without returns to the page", async (answerMs) => {
+// Convex's first wait, after a refusal, is under two seconds here.
+test.each([6_000, 10_000, 25_000, 45_000, 58_000])("a link that takes %i ms to answer connects on the first try, or soon after with someone returning every five seconds", async (answerMs) => {
   await drop("refuse", 1_000);
   network = answerMs;
-  expect(await untilConnected()).toBeLessThan(150_000);
+  expect(await untilConnected()).toBeLessThan(answerMs + 4_000);
   await drop("refuse", 1_000);
   network = answerMs;
-  expect(await untilConnected(5_000)).toBeLessThan(250_000);
-});
-
-test.each([6_000, 8_000, 10_000])("a link that takes %i ms to answer connects even with a return to the page every five seconds", async (answerMs) => {
-  await drop("refuse", 1_000);
-  network = answerMs;
-  expect(await untilConnected(5_000)).toBeLessThan(45_000);
+  expect(await untilConnected(5_000)).toBeLessThan(answerMs + 20_000);
 });
 
 test("after a long outage the first return is as quick as after a short one, and so is the next outage's", async () => {
