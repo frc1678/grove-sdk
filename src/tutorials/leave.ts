@@ -1,4 +1,4 @@
-import { appSaysUnsaved, suppressUnloadPrompts } from "../react/unloadPrompt";
+import { hasUnsavedWarning, leaveQuietly, suppressUnloadPrompts } from "../react/unloadPrompt";
 import type { Sandbox } from "../sandbox";
 
 // Ending a tutorial. The page is loaded again while the sandbox is still
@@ -16,13 +16,14 @@ export const GONE_MS = 15_000;
 
 export const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
-// No "Leave site?" from the app's own editor: all that is on the page is
-// practice, and Cancel would leave someone half out of the tutorial. Here, as
-// this file loads, and not just before the reload: Chrome runs these listeners
-// in the order they were added, so ours has to be there before the editor's.
+// No "Leave site?" at the end of a tutorial: all that is on the page is
+// practice, and Cancel would leave someone half out of it. reloadPage says so;
+// this is for an editor with a listener of its own. Here, as this file loads:
+// Chrome runs these listeners in the order they were added, so ours has to be
+// there before the editor's.
 suppressUnloadPrompts();
 
-export const reloadPage = () => window.location.reload();
+export const reloadPage = () => leaveQuietly(() => window.location.reload());
 
 // Would the page come back from the server? navigator.onLine is no guide: it
 // is true on a network that leads nowhere.
@@ -74,7 +75,8 @@ export async function leaveUnmounted(sandbox: Sandbox, reload: () => void): Prom
 }
 
 // Is there something unsaved on this page? Yes if the app says so, or if what
-// someone typed is still in its field, which may be saved already.
+// someone typed is still in its field, which may be saved already. (An app
+// that says so with a listener of its own is asked with appSaysUnsaved.)
 export class Typed {
   private readonly fields = new Set<HTMLElement>();
   listen(): () => void {
@@ -86,7 +88,7 @@ export class Typed {
     return () => document.removeEventListener("input", note, true);
   }
   left(): boolean {
-    if (appSaysUnsaved()) return true;
+    if (hasUnsavedWarning()) return true;
     for (const field of this.fields) {
       if (!field.isConnected) this.fields.delete(field);
       else if (((field as HTMLInputElement).value ?? field.textContent ?? "").trim() !== "") return true;

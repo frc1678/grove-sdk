@@ -3,6 +3,7 @@ import { Component, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { groveLazy } from "./groveLazy";
 import { CHUNK_RELOAD_GUARD_MS, CHUNK_UNATTENDED_RELOAD_MS, ChunkLoadError, loadChunk, page } from "./loadChunk";
+import { useUnsavedWarning } from "./unloadPrompt";
 import { memoryStorage } from "./memoryStorage.testutil";
 
 // The file, the server and the clock do as each test says; what is under
@@ -19,6 +20,11 @@ function part(opens: () => boolean, message = GONE) {
     if (!opens()) throw new TypeError(message);
     return () => <p>the page</p>;
   });
+}
+/** An editor changed by dragging, say: nothing is typed. */
+function Editor() {
+  useUnsavedWarning(true);
+  return null;
 }
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -112,7 +118,55 @@ describe("groveLazy", () => {
     await pass(10_000);
     expect(reload).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toContain("This app was updated");
-    expect(screen.getByRole("alert").textContent).toContain("loses what you have typed");
+    expect(screen.getByRole("alert").textContent).toContain("loses changes you have not saved");
+  });
+
+  test.each([
+    ["told to the SDK", () => render(<Editor />).unmount],
+    [
+      "told by a listener of the app's own",
+      () => {
+        const warn = (event: Event) => event.preventDefault();
+        window.addEventListener("beforeunload", warn);
+        return () => window.removeEventListener("beforeunload", warn);
+      },
+    ],
+  ])("unsaved changes %s are not reloaded away", async (_, open) => {
+    server.build = "two";
+    const close = open();
+    const Metrics = groveLazy(part(() => false));
+    render(<Metrics />);
+    await pass(10_000);
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("This app was updated");
+    close();
+  });
+
+  test("text typed while a token refresh is still going is not reloaded away", async () => {
+    server.build = "two";
+    let refreshing = true;
+    const library = (event: Event) => event.preventDefault();
+    window.addEventListener("beforeunload", library);
+    vi.stubGlobal("navigator", { locks: { query: async () => ({ held: refreshing ? [{ name: "__convexAuthRefreshToken" }] : [] }) } });
+    const Metrics = groveLazy(part(() => false));
+    render(<Metrics />);
+    await pass(1_000);
+    type("half a note");
+    await pass(1_000);
+    refreshing = false;
+    window.removeEventListener("beforeunload", library);
+    await pass(1_000);
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("This app was updated");
+  });
+
+  test("unsaved changes do not hold back a screen nobody stands at", async () => {
+    server.build = "two";
+    render(<Editor />);
+    const Metrics = groveLazy(part(() => false), { unattended: true });
+    render(<Metrics />);
+    await pass(0);
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   test.each([

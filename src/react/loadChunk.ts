@@ -1,3 +1,4 @@
+import { appSaysUnsaved, leaveQuietly } from "./unloadPrompt";
 import { runningEntry, servedEntry } from "./updateNotice";
 
 // Loading a part of the app that is in a file of its own, and what to do
@@ -18,12 +19,12 @@ import { runningEntry, servedEntry } from "./updateNotice";
 // that comes back after the reload starts with nothing remembered.
 //
 // A reload would lose what someone has typed, so with typed text on the
-// screen the person decides. And it happens once: see claimReload.
+// screen, or an editor with unsaved changes, the person decides. And it happens once: see claimReload.
 
 export type ChunkTrouble =
   // Nothing answers.
   | "offline"
-  // The server has a newer build, and reloading would lose typed text or
+  // The server has a newer build, and reloading would lose unsaved work or
   // has already been tried.
   | "updated"
   // The server answers with this same build and the file will not load.
@@ -42,7 +43,7 @@ export type LoadChunkOptions = {
   /**
    * A screen nobody stands at (a TV, a kiosk): keeps trying for as long as
    * it takes and reloads by itself, about once a minute, instead of
-   * rejecting. Typed text does not hold it back.
+   * rejecting. Unsaved work does not hold it back.
    */
   unattended?: boolean;
   /** Called with what is wrong while `unattended` keeps trying. */
@@ -68,7 +69,7 @@ type Reloads = Record<string, number>;
 
 /** @internal The page itself, replaced in tests. */
 export const page = {
-  reload: () => window.location.reload(),
+  reload: () => leaveQuietly(() => window.location.reload()),
 };
 
 // Which part failed, in which build. The text of `load` holds the name of
@@ -196,7 +197,11 @@ export async function loadChunk<Part>(load: () => Promise<Part>, options: LoadCh
     }
     if (signal?.aborted) return never();
 
-    if (served !== "nothing" && (unattended || !hasTypedText()) && claimReload(reloadKey(load))) {
+    // Typed text last: appSaysUnsaved waits for a token refresh, and someone may
+    // type meanwhile. Nothing is awaited between here and the reload.
+    const mayReload = served !== "nothing" && (unattended || (!(await appSaysUnsaved()) && !hasTypedText()));
+    if (signal?.aborted) return never();
+    if (mayReload && claimReload(reloadKey(load))) {
       page.reload();
       return never();
     }

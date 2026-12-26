@@ -503,15 +503,17 @@ describe("TutorialRunner", () => {
       window.removeEventListener("beforeunload", ours as EventListener, true);
     });
 
-    test("an editor that warns before leaving counts as unsaved", () => {
+    test("an editor that warns before leaving counts as unsaved", async () => {
       const warn = (event: Event) => event.preventDefault();
       mount(new Sandbox());
       window.addEventListener("beforeunload", warn);
       act(() => opener?.());
+      await pass(600);
       expect(screen.getByText(/Save your changes/)).toBeTruthy();
       fireEvent.click(button("Close"));
       window.removeEventListener("beforeunload", warn);
       act(() => opener?.());
+      await pass(600);
       expect(screen.queryByText(/Save your changes/)).toBeNull();
     });
 
