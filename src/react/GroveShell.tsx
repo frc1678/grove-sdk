@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useReportProblem } from "../report";
+import { ConnectionNotice } from "./ConnectionNotice";
 import { GroveIcon } from "./GroveIcon";
 import { GroveMenu, GroveMenuItem, GroveMenuLabel, GroveMenuSeparator } from "./GroveMenu";
 import { GroveAvatar } from "./GroveAvatar";
@@ -131,6 +132,11 @@ export type GroveShellProps = {
   // tab runs (./updateNotice.ts). On by default; false for an app that
   // moves its tabs onto a new build in its own way (Sim, Parent Portal).
   updateNotice?: boolean;
+  // "No connection since 2:05 PM. This page may be out of date." along the
+  // bottom while the app's deployment cannot be reached, with a count of
+  // changes not saved yet. Off by default: for an app people read or tap
+  // where the network drops (./ConnectionNotice.tsx).
+  connectionNotice?: boolean;
   children: ReactNode;
 };
 
@@ -211,6 +217,7 @@ function Shell({
   menu,
   guest,
   updateNotice = true,
+  connectionNotice = false,
   children,
 }: GroveShellProps) {
   const { appName, signOut } = useGrove();
@@ -451,6 +458,7 @@ function Shell({
       {/* Only a tab in the header can make a title redundant: a page that
           lives in the menu (Settings) keeps its heading at every width. */}
       <PageTitleSlot.Provider value={{ node: titleNode, from: navFrom, section: sectionName(pages, pathname) }}>{children}</PageTitleSlot.Provider>
+      {connectionNotice && <ConnectionNotice />}
     </div>
   );
 }
