@@ -121,18 +121,41 @@ suppressUnloadPrompts();
 // plugin.
 declare const __GROVE_APP_SHELL__: string | undefined;
 
+// How long after its load event a page has the connection to itself.
+const PAGE_FIRST_MS = 5_000;
+
 // Registers the service worker groveAppShell() put in the build, which
 // keeps the app's own files on the device so a launch does not wait on the
-// network for them.
+// network for them. The worker's first act is to download the whole build,
+// and an installed one is asked to fetch the current build, so both wait
+// until this page has its data: a few seconds after it loaded, or when it
+// leaves the screen, if that is sooner.
 function registerAppShell() {
   const base = typeof __GROVE_APP_SHELL__ === "string" ? __GROVE_APP_SHELL__ : "";
   if (base === "" || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
-  const register = () => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const pageIsDone = () => {
+    stop();
+    // The text is appShellWorker.js's REFRESH.
+    navigator.serviceWorker.controller?.postMessage("grove-shell:refresh");
     // No worker means launches go on using the network, as before.
     void navigator.serviceWorker.register(`${base}sw.js`, { scope: base }).catch(() => undefined);
   };
-  if (document.readyState === "complete") register();
-  else window.addEventListener("load", register, { once: true });
+  const onHidden = () => {
+    if (document.visibilityState === "hidden") pageIsDone();
+  };
+  const onLoad = () => {
+    timer = setTimeout(pageIsDone, PAGE_FIRST_MS);
+  };
+  const stop = () => {
+    clearTimeout(timer);
+    window.removeEventListener("load", onLoad);
+    document.removeEventListener("visibilitychange", onHidden);
+  };
+  document.addEventListener("visibilitychange", onHidden);
+  if (document.readyState === "complete") onLoad();
+  else window.addEventListener("load", onLoad, { once: true });
+  return stop;
 }
 
 export function GroveProvider({
