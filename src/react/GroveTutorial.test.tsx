@@ -72,6 +72,58 @@ function mount(seen: number | null) {
   return screen.getByRole("dialog", { hidden: true }) as HTMLDialogElement;
 }
 
+describe("a changelog the app imports when it is wanted", () => {
+  const settle = () => act(async () => undefined);
+  let openHistory: (() => void) | null = null;
+  function Menu() {
+    openHistory = useOpenChangelog();
+    return null;
+  }
+  async function mountLater(seen: number | null, load: () => Promise<typeof changelog>) {
+    state.seen = seen;
+    render(
+      <TutorialProvider>
+        <Menu />
+        <GroveTutorial version={3} changelog={() => load()} seenVersion={seenVersion} markSeen={markSeen} />
+      </TutorialProvider>,
+    );
+    await settle();
+    return screen.getByRole("dialog", { hidden: true }) as HTMLDialogElement;
+  }
+
+  test("someone up to date never downloads it, until they open What's new", async () => {
+    const load = vi.fn(async () => changelog);
+    const dialog = await mountLater(3, load);
+    expect(load).not.toHaveBeenCalled();
+    expect(dialog.open).toBe(false);
+    act(() => openHistory!());
+    expect(dialog.open).toBe(true);
+    expect(screen.getByRole("status", { hidden: true }).textContent).toBe("Loading…");
+    await settle();
+    expect(screen.getByText("RSVPs from the calendar view")).toBeDefined();
+  });
+
+  test("someone behind is shown what they missed once it is here", async () => {
+    const load = vi.fn(async () => changelog);
+    const dialog = await mountLater(2, load);
+    expect(load).toHaveBeenCalledOnce();
+    expect(dialog.open).toBe(true);
+    expect(screen.getByText("Make up a missed meeting")).toBeDefined();
+    expect(screen.queryByText("RSVPs from the calendar view")).toBeNull();
+  });
+
+  test("one that does not come opens nothing by itself, and says so when asked for", async () => {
+    const load = vi.fn(async () => Promise.reject(new Error("gone")));
+    const dialog = await mountLater(2, load);
+    expect(load).toHaveBeenCalledOnce();
+    expect(dialog.open).toBe(false);
+    act(() => openHistory!());
+    await settle();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("status", { hidden: true }).textContent).toContain("didn't load");
+  });
+});
+
 describe("GroveTutorial", () => {
   test("a first visit opens the tutorial", () => {
     const dialog = mount(null);

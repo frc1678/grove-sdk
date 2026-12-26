@@ -235,6 +235,11 @@ export const changelog: ChangelogEntry[] = [
 ]
 ```
 
+Few visits read the changelog, so an app whose list has grown long gives a
+function instead, and it is downloaded only by someone it is shown to:
+`changelog={async () => (await import("@/changelog")).changelog}`. Nothing
+else may import that file, or it goes back into the first download.
+
 Add the entry in the same pull request that bumps `src/version.ts`; an
 entry whose version is above the build's is held back until the bump ships.
 Write it for someone who already uses the app: what is different, in a

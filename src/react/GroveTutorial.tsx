@@ -39,7 +39,11 @@ export type GroveTutorialProps = {
   // What changed in each major version. Someone coming back after a bump
   // gets the entries since the version they last dismissed instead of the
   // whole tutorial again. A bump with no entry opens nothing.
-  changelog?: ChangelogEntry[];
+  //
+  // Few visits read it, so an app with a long one gives a function that
+  // imports it, and it is downloaded only for someone it is shown to:
+  //   changelog={async () => (await import("@/changelog")).changelog}
+  changelog?: ChangelogEntry[] | (() => Promise<ChangelogEntry[]>);
   // The app's thin wrappers over the SDK's tutorial helpers.
   seenVersion: FunctionReference<"query", "public", Record<string, never>, number | null>;
   markSeen: FunctionReference<"mutation", "public", { version: number }, null>;
@@ -56,7 +60,7 @@ export type GroveTutorialProps = {
 export function GroveTutorial({
   version,
   slides = NO_SLIDES,
-  changelog = NO_CHANGES,
+  changelog: given = NO_CHANGES,
   seenVersion,
   markSeen,
   title = "How this app works",
@@ -64,6 +68,7 @@ export function GroveTutorial({
   pathname,
   navigate,
 }: GroveTutorialProps) {
+  const { changelog, loadChangelog, changelogFailed } = useChangelog(given);
   const me = useMe();
   const { appName, app } = useGrove();
   // While a hands-on tutorial runs (../tutorials), the first-run tour keeps
@@ -120,7 +125,8 @@ export function GroveTutorial({
     setNewAfter(typeof seenOnArrival.current === "number" ? seenOnArrival.current : null);
     setMode("history");
     setOpen(true);
-  }, []);
+    loadChangelog();
+  }, [loadChangelog]);
 
   // Record first, then close. Hanging the recording solely off the dialog's
   // `close` event looked tidier and did not work: closing through React left
@@ -149,12 +155,14 @@ export function GroveTutorial({
   }, [practising]);
   useEffect(() => {
     if (offered.current || linkedToTutorial || practising) return;
+    // Behind on versions, so there may be something to show.
+    if (changelog === null && typeof seen === "number" && seen < version) loadChangelog();
     const opening = autoOpening({
       seenVersion: seen,
       version,
       status: me?.status,
       slideCount: slides.length + tour.length,
-      changelog,
+      changelog: changelog ?? NO_CHANGES,
     });
     if (opening === null) return;
     offered.current = true;
@@ -162,10 +170,10 @@ export function GroveTutorial({
       show();
       return;
     }
-    setEntries(unseenChanges(changelog, seen ?? 0, version));
+    setEntries(unseenChanges(changelog ?? NO_CHANGES, seen ?? 0, version));
     setMode("changelog");
     setOpen(true);
-  }, [seen, version, me?.status, slides.length, tour.length, changelog, show, linkedToTutorial, practising]);
+  }, [seen, version, me?.status, slides.length, tour.length, changelog, loadChangelog, show, linkedToTutorial, practising]);
 
   // Lend the header a way back in, but only while there is something to
   // show. Registering null on unmount takes the button away with it.
@@ -177,7 +185,7 @@ export function GroveTutorial({
   }, [slot, show, introduces, hasTour]);
 
   // Likewise the menu's "What's new", while there is a changelog to show.
-  const hasChangelog = changelog.length > 0;
+  const hasChangelog = changelog === null || changelog.length > 0;
   useEffect(() => {
     if (!hasChangelog) return;
     slot.registerChangelog(showHistory);
@@ -206,7 +214,7 @@ export function GroveTutorial({
     return () => dialog.removeEventListener("close", onClose);
   }, [dismiss]);
 
-  if (!introduces && changelog.length === 0) return null;
+  if (!introduces && !hasChangelog) return null;
   const history = mode === "history";
   const showingChanges = mode === "changelog" || history;
   const slide = slides[Math.min(step, slides.length - 1)];
@@ -277,7 +285,11 @@ export function GroveTutorial({
 
         {showingChanges ? (
           <>
-            {history ? (
+            {changelog === null ? (
+              <p role="status" className="flex-1 px-5 py-5 text-sm text-muted-foreground">
+                {changelogFailed ? "This didn't load. Reload the page and try again." : "Loading…"}
+              </p>
+            ) : history ? (
               <ChangesBody entries={allChanges(changelog, version)} newAfter={newAfter} />
             ) : (
               <ChangesBody
@@ -358,6 +370,30 @@ export function GroveTutorial({
     </dialog>
     </>
   );
+}
+
+// The changelog as given, or fetched on `loadChangelog` where the app gave a
+// function: null until it is here. A failed fetch is tried again the next
+// time it is asked for.
+function useChangelog(given: ChangelogEntry[] | (() => Promise<ChangelogEntry[]>)) {
+  const [loaded, setLoaded] = useState<ChangelogEntry[] | null>(null);
+  const [changelogFailed, setFailed] = useState(false);
+  const loading = useRef(false);
+  const source = useRef(given);
+  useEffect(() => {
+    source.current = given;
+  }, [given]);
+  const loadChangelog = useCallback(() => {
+    const load = source.current;
+    if (typeof load !== "function" || loading.current) return;
+    loading.current = true;
+    setFailed(false);
+    load().then(setLoaded, () => {
+      loading.current = false;
+      setFailed(true);
+    });
+  }, []);
+  return { changelog: typeof given === "function" ? loaded : given, loadChangelog, changelogFailed };
 }
 
 const NO_STEPS: TourStep[] = [];
