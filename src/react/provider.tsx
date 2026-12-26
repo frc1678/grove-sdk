@@ -26,7 +26,7 @@ import { GroveUsage } from "../usage/GroveUsage";
 import { SandboxConvexClient } from "../sandbox/client";
 import { groveApi, type Me } from "./api";
 import { clearLastSeen } from "./lastSeen";
-import { tokenIsUsable } from "./session";
+import { meFromToken, tokenIsUsable } from "./session";
 import { suppressUnloadPrompts } from "./unloadPrompt";
 
 // One provider gives an app both halves of the Grove contract:
@@ -123,15 +123,34 @@ export const CLIENT_OPTIONS = { unsavedChangesWarning: false, initialAuthTokenRe
 // both deployments' first answers waiting behind all of it.
 /** @internal Exported for tests. */
 export class GroveClient extends ConvexReactClient {
-  override setAuth(...[fetchToken, ...listeners]: Parameters<ConvexReactClient["setAuth"]>): void {
+  private auth: Parameters<ConvexReactClient["setAuth"]> | null = null;
+
+  override setAuth(...auth: Parameters<ConvexReactClient["setAuth"]>): void {
+    this.auth = auth;
+    this.authenticate(tokenIsUsable);
+  }
+
+  override clearAuth(): void {
+    this.auth = null;
+    super.clearAuth();
+  }
+
+  /** Trades the session's token for a new one now, without signing anyone out. */
+  renewToken(): void {
+    this.authenticate(() => false);
+  }
+
+  private authenticate(isGood: (token: string) => boolean): void {
+    if (this.auth === null) return;
+    const [fetchToken, ...listeners] = this.auth;
     super.setAuth(async (args) => {
       const token = await fetchToken(args);
-      if (args.forceRefreshToken || typeof token !== "string" || tokenIsUsable(token)) return token;
+      if (args.forceRefreshToken || typeof token !== "string" || isGood(token)) return token;
       try {
         return await fetchToken({ forceRefreshToken: true });
       } catch {
-        // No network. The expired token goes out once there is one, and its
-        // refusal gets a new one, which is Convex's own way back.
+        // No network. The old token goes out once there is one, and if it is
+        // refused Convex gets a new one itself.
         return token;
       }
     }, ...listeners);
@@ -368,6 +387,31 @@ export function useGroveTokenBridge() {
   );
 }
 
+// What a token says about a person was true when it was issued, and the apps'
+// deployments go by it. So when the Grove's live answer says something else
+// (someone was made a lead, or archived), the token is traded for a new one,
+// which both deployments then get. Once per answer: a Grove that keeps
+// issuing a token that disagrees with its own answer is not asked for ever.
+function useTokenFollowsAccount() {
+  const { grove, app, tokenRef, waitForNewToken } = useGrove();
+  const renewedFor = useRef<string | null>(null);
+  return useCallback(
+    (me: Me | null) => {
+      const token = tokenRef.current;
+      const claimed = meFromToken(token);
+      if (me === null || claimed === null || claimed._id !== me._id || !(grove instanceof GroveClient)) return;
+      const say = (who: Me) => [who.role, who.effectiveRole ?? who.role, who.status ?? "active"].join(" ");
+      if (say(me) === say(claimed) || renewedFor.current === say(me)) return;
+      renewedFor.current = say(me);
+      grove.renewToken();
+      void waitForNewToken(token, TOKEN_WAIT_MS).then((next) => {
+        if (next !== null && next !== token) app.sendNewToken();
+      });
+    },
+    [grove, app, tokenRef, waitForNewToken],
+  );
+}
+
 // Problem reports go to the Grove through its client, tagged with the
 // signed-in account. users.me is the same query RequireSignedIn and
 // GroveShell read, and the Convex client shares one subscription between
@@ -395,6 +439,7 @@ function GroveReport({
 }) {
   const { grove, isAuthenticated } = useGrove();
   const [me, setMe] = useState<{ id: string; role?: string } | null>(null);
+  const followAccount = useTokenFollowsAccount();
   useEffect(() => {
     if (!isAuthenticated) {
       setMe(null);
@@ -408,6 +453,7 @@ function GroveReport({
       try {
         const value = watch.localQueryResult();
         if (value === undefined) return;
+        followAccount(value);
         setMe((current) => {
           const next = value === null ? null : { id: value._id, role: value.effectiveRole ?? value.role };
           return current?.id === next?.id && current?.role === next?.role ? current : next;
@@ -418,7 +464,7 @@ function GroveReport({
     };
     read();
     return watch.onUpdate(read);
-  }, [grove, isAuthenticated]);
+  }, [grove, isAuthenticated, followAccount]);
   return (
     <ReportProvider client={grove} app={app} version={version} user={me}>
       {children}
