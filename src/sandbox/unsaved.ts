@@ -61,7 +61,15 @@ export class UnsavedAnswers {
       settled: () => {
         this.pending.delete(names);
         for (const name of names) if (!this.has(name)) this.held.delete(name);
-        for (const listener of [...this.listeners]) listener();
+        for (const listener of [...this.listeners]) {
+          try {
+            listener();
+          } catch (error) {
+            // The save itself went fine, or failed for its own reason: what
+            // its caller gets must not change.
+            console.error(error);
+          }
+        }
       },
     };
   }

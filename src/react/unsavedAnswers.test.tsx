@@ -211,3 +211,69 @@ test("coming back to the page while the change is still being saved shows it", a
   expect(shown).toEqual(["a", "b"]);
   expect(stored()).not.toEqual(["a", "b"]);
 });
+
+// Sentry and "Report a problem" hear of a failure nobody handled only through
+// unhandled rejections. Vitest's own listener is set aside while this looks.
+async function unhandledDuring(run: () => void) {
+  vi.useRealTimers();
+  const theirs = process.listeners("unhandledRejection");
+  const seen: unknown[] = [];
+  process.removeAllListeners("unhandledRejection");
+  process.on("unhandledRejection", (reason) => seen.push(reason));
+  try {
+    run();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  } finally {
+    process.removeAllListeners("unhandledRejection");
+    for (const listener of theirs) process.on("unhandledRejection", listener);
+  }
+  return seen.map(String);
+}
+
+test("a refused save the app ignores is still an unhandled rejection, and a caught one is not", async () => {
+  open();
+  await waitFor(() => expect(shown).toEqual(["a"]));
+  server.refuses = true;
+  const ignored = await unhandledDuring(() => void tap("b"));
+  expect(ignored).toHaveLength(1);
+  expect(ignored[0]).toContain("refused");
+  expect(await unhandledDuring(() => void tap("c").catch(() => undefined))).toEqual([]);
+});
+
+test.each([
+  ["accepted", false, ["a", "b"]],
+  ["refused", true, ["a"]],
+])("an %s save has settled, and its answer is in place, before its caller resumes", async (_name, refuses, answer) => {
+  open();
+  await waitFor(() => expect(shown).toEqual(["a"]));
+  Object.assign(server, { answering: false, refuses });
+  const order: string[] = [];
+  let atCaller: unknown;
+  client.unsaved.onSettled(() => order.push("settled"));
+  act(() => {
+    const caller = () => {
+      order.push("caller");
+      atCaller = [client.unsaved.has("things:list"), client.watchQuery(list, {}).localQueryResult()];
+    };
+    void tap("b").then(caller, caller);
+  });
+  await act(async () => {
+    server.socket!.answer();
+    setTimeout(() => order.push("next task"), 0);
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(order).toEqual(["settled", "caller", "next task"]);
+  expect(atCaller).toEqual([false, answer]);
+});
+
+test("a listener that throws does not turn a good save into a failed one", async () => {
+  open();
+  await waitFor(() => expect(shown).toEqual(["a"]));
+  client.unsaved.onSettled(() => {
+    throw new Error("listener");
+  });
+  const saved = tap("b");
+  await wait(10);
+  await expect(saved).resolves.toBeNull();
+  expect(console.error).toHaveBeenCalledWith(new Error("listener"));
+});

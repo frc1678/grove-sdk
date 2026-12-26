@@ -127,10 +127,20 @@ export class SandboxConvexClient extends ConvexReactClient {
     const [args, options] = argsAndOptions;
     if (options?.optimisticUpdate === undefined) return send.call(this, mutation, ...argsAndOptions);
     const { update, settled } = this.unsaved.track(options.optimisticUpdate);
-    const sent = send.call(this, mutation, args, { ...options, optimisticUpdate: update });
-    // The caller gets Convex's own promise; this branch only listens.
-    sent.then(settled, settled);
-    return sent;
+    // Handed on through this one promise, never listened to on the side: a
+    // second branch would mark the first as handled, and a refused save the
+    // app ignores would no longer reach Sentry or a problem report, which
+    // listen for unhandled rejections (../report/errorBuffer.ts).
+    return send.call(this, mutation, args, { ...options, optimisticUpdate: update }).then(
+      (value) => {
+        settled();
+        return value;
+      },
+      (error: unknown) => {
+        settled();
+        throw error;
+      },
+    );
   }
 
   override action<Action extends FunctionReference<"action">>(
