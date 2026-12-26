@@ -76,7 +76,9 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
   left: dismissing toasts (misses timers), remounting (misses toasts and
   timers), tying each hook to its run (misses dialogs, and refuses real saves
   from a callback the app kept). So nothing real may wait in memory for a
-  tutorial to end: say "not saved" when the tutorial starts instead.
+  tutorial to end: say "not saved" when the tutorial starts instead. The new
+  page also takes the app's messages with it, so a real save refused during the
+  tutorial (`sandbox.refused`) is said on the card, and the person ends it.
 - **Tailwind:** apps must add `@source "../node_modules/@frc1678/grove-sdk/src";`
   to their CSS, or SDK components render unstyled. Keep that line in the
   README, and mention it again wherever a new styled component is documented.

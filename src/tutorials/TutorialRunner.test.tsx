@@ -413,6 +413,40 @@ describe("TutorialRunner", () => {
       expect(reload).toHaveBeenCalledTimes(1);
     });
 
+    test.each(["before", "after"])("a real save refused just %s Exit is said on the card, and the person says when to go", async (when) => {
+      const { sandbox } = running();
+      let waiting = true;
+      sandbox.saving = () => waiting;
+      const refuse = () => {
+        waiting = false;
+        sandbox.refused = true;
+      };
+      if (when === "before") refuse();
+      fireEvent.click(button("Exit tutorial"));
+      await pass(1000);
+      if (when === "after") refuse();
+      await pass(20_000);
+      expect(reload).not.toHaveBeenCalled();
+      // Still practice, so nothing practised can be saved meanwhile.
+      expect(sandbox.active).toBe(true);
+      expect(screen.getByRole("status", { hidden: true }).textContent).toContain("was not saved");
+      expect((button("Exit tutorial") as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.click(button("Leave now"));
+      await pass(100);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    test("taken off the page with a real save refused: the app's message stays up a while first", async () => {
+      const { sandbox, view } = running();
+      sandbox.refused = true;
+      view.unmount();
+      await pass(3000);
+      expect(reload).not.toHaveBeenCalled();
+      expect(sandbox.active).toBe(true);
+      await pass(1500);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
     test("waits for the points to be recorded", async () => {
       let record = (_: boolean) => {};
       onComplete.mockReturnValue(new Promise<boolean>((done) => (record = done)));
