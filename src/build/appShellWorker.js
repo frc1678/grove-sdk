@@ -18,9 +18,10 @@
 //
 // The cost of the second rule: a new deploy is picked up one launch late.
 // The launch after a deploy still shows the previous build, fetches the new
-// page and its files in the background, and the launch after that runs
-// them. A reload is the exception: it waits for the current page. Data is never served from here; Convex traffic is a websocket to
-// another origin and never reaches this file.
+// page and its files in the background, and the launch after that runs them.
+// A reload is the exception: it gets the current page. Data is never served
+// from here; Convex traffic is a websocket to another origin and never reaches
+// this file.
 //
 // Every Grove app shares one origin, and so one set of caches: the cache is
 // named for this worker's scope so that two apps never read each other's.
@@ -70,19 +71,47 @@ function assetUrlsIn(html) {
 // running the previous build finds its own files. Not for ever.
 const SPARE_ASSETS = 60;
 
-// Fetch the current page and keep it, but only once every file it names is
-// on the device. The page names the whole build (groveAppShell lists the
-// lazy parts too), so a cached page can always run all of itself: with no
-// network, and after a later deploy has taken its files off the server.
-async function refreshShell() {
+// The page on screen comes first: its own files and its data share the
+// connection with whatever is fetched here, and on a slow one a whole build
+// arriving at the same moment holds the data back by seconds. So a page load
+// only notes that a refresh is owed, and the page asks for it once it has
+// loaded (GroveProvider, registerAppShell). The wait is the page's because a
+// browser may stop a worker that is only waiting.
+//
+// A page may never ask: it was closed at once, it is from before this
+// arrangement, or its build is broken, which is when a refresh matters most.
+// The next page load then finds the last one's refresh still owed, and does
+// it straight away.
+const REFRESH = "grove-shell:refresh";
+const OWED = `${SHELL}?grove-shell-owed`;
+
+// Files a page has asked for and that are on their way into the cache, so
+// keepBuild does not download them a second time.
+const arriving = new Map();
+
+function keep(cache, url, response) {
+  const kept = cache.put(url, response).finally(() => arriving.delete(url));
+  arriving.set(url, kept);
+  return kept;
+}
+
+async function fetchShell() {
   const response = await fetch(SHELL, { cache: "no-cache", credentials: "same-origin" });
-  if (!isGoodShell(response)) return null;
+  return isGoodShell(response) ? response : null;
+}
+
+// Keep the page, but only once every file it names is on the device. The
+// page names the whole build (groveAppShell lists the lazy parts too), so a
+// cached page can always run all of itself: with no network, and after a
+// later deploy has taken its files off the server.
+async function keepBuild(response) {
   const cache = await caches.open(CACHE);
   const wanted = assetUrlsIn(await response.clone().text());
   const have = await Promise.all(
     wanted.map(async (url) => {
-      if ((await cache.match(url)) !== undefined) return true;
       try {
+        await arriving.get(url);
+        if ((await cache.match(url)) !== undefined) return true;
         const asset = await fetch(url, { credentials: "same-origin" });
         if (!isGoodAsset(asset)) return false;
         await cache.put(url, asset);
@@ -92,10 +121,10 @@ async function refreshShell() {
       }
     }),
   );
-  // A page with a file missing is served this once and not kept: the copy
-  // already on the device, whole, stays the one launches start from.
-  if (have.includes(false)) return response;
-  await cache.put(SHELL, response.clone());
+  // With a file missing the page is not kept: the copy already on the
+  // device, whole, stays the one launches start from.
+  if (have.includes(false)) return;
+  await cache.put(SHELL, response);
   // Oldest first, which is the order the cache lists them in, and never a
   // file the page just cached names.
   const assets = (await cache.keys()).filter((request) => new URL(request.url).pathname.startsWith(ASSETS));
@@ -104,13 +133,45 @@ async function refreshShell() {
   for (const request of others.slice(0, Math.max(0, others.length - spare))) {
     await cache.delete(request);
   }
-  return response;
 }
+
+async function fetchBuild() {
+  const response = await fetchShell();
+  if (response === null) return;
+  await keepBuild(response);
+  await (await caches.open(CACHE)).delete(OWED);
+}
+
+// One at a time, however many tabs ask.
+let refreshing = null;
+function refreshShell() {
+  refreshing ??= fetchBuild()
+    .catch(() => null)
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+async function refreshIfOwed(cache) {
+  if ((await cache.match(OWED)) !== undefined) await refreshShell();
+  else await cache.put(OWED, new Response(""));
+}
+
+self.addEventListener("message", (event) => {
+  if (event.data === REFRESH) event.waitUntil(refreshShell());
+});
 
 self.addEventListener("install", (event) => {
   // Best effort: a failed first fill only means the next launch uses the
-  // network, as every launch did before.
-  event.waitUntil(refreshShell().catch(() => null));
+  // network, as every launch did before. A new version of this file finds a
+  // build already here, and leaves replacing it to the page.
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE);
+      if ((await cache.match(SHELL)) === undefined) await refreshShell();
+    })().catch(() => null),
+  );
   self.skipWaiting();
 });
 
@@ -129,12 +190,15 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-async function assetFromCache(request) {
+async function assetFromCache(event) {
+  const { request } = event;
   const cache = await caches.open(CACHE);
   const cached = await cache.match(request.url);
   if (cached !== undefined) return cached;
   const response = await fetch(request);
-  if (isGoodAsset(response)) await cache.put(request.url, response.clone());
+  // The page gets the file as it arrives; a full disk costs the copy, not
+  // the page.
+  if (isGoodAsset(response)) event.waitUntil(keep(cache, request.url, response.clone()).catch(() => null));
   return response;
 }
 
@@ -149,13 +213,12 @@ function isReload(request) {
 async function shellFromCache(event) {
   const cache = await caches.open(CACHE);
   const cached = await cache.match(SHELL);
-  const fresh = refreshShell().catch(() => null);
-  if (isReload(event.request)) return (await fresh) ?? cached ?? fetch(event.request);
-  if (cached !== undefined) {
-    event.waitUntil(fresh);
+  event.waitUntil(refreshIfOwed(cache).catch(() => null));
+  if (cached !== undefined && !isReload(event.request)) {
     return cached;
   }
-  return (await fresh) ?? fetch(event.request);
+  const fresh = await fetchShell().catch(() => null);
+  return fresh ?? cached ?? fetch(event.request);
 }
 
 async function imageFromCache(event) {
@@ -179,7 +242,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin || !url.pathname.startsWith(SCOPE)) return;
   if (EXCEPT.some((prefix) => url.pathname.startsWith(prefix))) return;
   if (url.pathname.startsWith(ASSETS)) {
-    event.respondWith(assetFromCache(request));
+    event.respondWith(assetFromCache(event));
   } else if (request.mode === "navigate" && !/\.[a-z0-9]+$/i.test(url.pathname)) {
     // A page, not a file opened in its own tab (the icon, the manifest).
     event.respondWith(shellFromCache(event));
