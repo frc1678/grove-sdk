@@ -1,7 +1,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { lastSeenKey, readLastSeen, writeLastSeen } from "./lastSeen";
+import { clearLastSeen, lastSeenKey, readLastSeen, writeLastSeen } from "./lastSeen";
 import { memoryStorage } from "./memoryStorage.testutil";
 import { GroveContext, type GroveContextValue } from "./provider";
 import { useCachedQuery } from "./useCachedQuery";
@@ -49,7 +49,10 @@ beforeEach(() => {
   live = undefined;
   asked.length = 0;
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearLastSeen();
+});
 
 describe("useCachedQuery", () => {
   test("nothing stored and nothing live is undefined, as useQuery", () => {
