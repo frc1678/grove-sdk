@@ -31,6 +31,9 @@ let opener: (() => void) | null = null;
 let badge: string | undefined;
 const navigate = vi.fn();
 const onComplete = vi.fn();
+const reload = vi.fn();
+// What the server answers when the page asks whether it can be loaded again.
+let online = true;
 
 function mount(sandbox: Sandbox, completed = new Set<string>(), role: "student" | "lead" = "student") {
   // StrictMode, as every app runs in development: it runs each effect's
@@ -48,6 +51,7 @@ function mount(sandbox: Sandbox, completed = new Set<string>(), role: "student" 
         onComplete={onComplete}
         pathname="/"
         navigate={navigate}
+        reload={reload}
         register={(open, count) => {
           opener = open;
           badge = count;
@@ -56,6 +60,8 @@ function mount(sandbox: Sandbox, completed = new Set<string>(), role: "student" 
     </StrictMode>,
   );
 }
+
+const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -67,11 +73,19 @@ beforeEach(() => {
     this.removeAttribute("open");
   };
   Element.prototype.scrollIntoView = () => {};
+  online = true;
+  vi.stubGlobal("fetch", async () => {
+    if (!online) throw new TypeError("Failed to fetch");
+    return { ok: true };
+  });
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
+  document.body.inert = false;
+  reload.mockReset();
   navigate.mockReset();
   onComplete.mockReset();
   window.history.replaceState(null, "", "/");
@@ -94,7 +108,7 @@ describe("TutorialRunner", () => {
     expect(screen.getByText("Add a task")).toBeTruthy();
   });
 
-  test("runs a tutorial through the sandbox and records it once finished", () => {
+  test("runs a tutorial through the sandbox and records it once finished", async () => {
     const sandbox = new Sandbox();
     mount(sandbox);
     act(() => opener?.());
@@ -124,11 +138,14 @@ describe("TutorialRunner", () => {
     // Still practising until they leave.
     expect(sandbox.active).toBe(true);
     fireEvent.click(button("Done"));
-    expect(sandbox.active).toBe(false);
-    expect(document.documentElement.classList.contains("grove-tutorial-mode")).toBe(false);
+    await pass(10);
+    expect(reload).toHaveBeenCalledTimes(1);
+    // Open, and saying so, until the new page is there.
+    expect(sandbox.active).toBe(true);
+    expect(document.documentElement.classList.contains("grove-tutorial-mode")).toBe(true);
   });
 
-  test("says so when a write was skipped, and exits from the strip", () => {
+  test("says so when a write was skipped, and exits from the strip", async () => {
     const sandbox = new Sandbox();
     mount(sandbox);
     act(() => opener?.());
@@ -137,11 +154,13 @@ describe("TutorialRunner", () => {
     act(() => void sandbox.write("mutation", "settings:wipe", {}));
     expect(screen.getByText(/so it was skipped/)).toBeTruthy();
     fireEvent.click(button("Exit tutorial"));
-    expect(sandbox.active).toBe(false);
+    await pass(10);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(sandbox.active).toBe(true);
     expect(onComplete).not.toHaveBeenCalled();
   });
 
-  test("the frame is never up over a closed sandbox", () => {
+  test("the frame is never up over a closed sandbox", async () => {
     const sandbox = new Sandbox();
     const view = mount(sandbox);
     act(() => opener?.());
@@ -149,8 +168,13 @@ describe("TutorialRunner", () => {
     const framed = () => document.documentElement.classList.contains("grove-tutorial-mode");
     expect(framed() && sandbox.active).toBe(true);
     view.unmount();
-    expect(sandbox.active).toBe(false);
     expect(framed()).toBe(false);
+    // No frame, so nothing can be done here until the page is loaded again.
+    vi.advanceTimersByTime(0);
+    expect(document.body.inert).toBe(true);
+    await pass(10);
+    expect(sandbox.active).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   test("`at` can wait on the query string as well as the path", () => {
@@ -311,5 +335,208 @@ describe("TutorialRunner", () => {
     fireEvent.click(button("Finish"));
     tick(1);
     expect(screen.getByText(/You already have the 10 points/)).toBeTruthy();
+  });
+
+  describe("leaving", () => {
+    const running = (sandbox = new Sandbox()) => {
+      const view = mount(sandbox);
+      act(() => opener?.());
+      fireEvent.click(button("Start"));
+      return { sandbox, view };
+    };
+
+    test("with no connection it stays in practice, says so, and leaves once there is one", async () => {
+      online = false;
+      const { sandbox } = running();
+      fireEvent.click(button("Exit tutorial"));
+      await pass(10);
+      expect(reload).not.toHaveBeenCalled();
+      expect(sandbox.active).toBe(true);
+      expect(screen.getByRole("status", { hidden: true }).textContent).toContain("No connection");
+      // Nothing on the device to come back to: no way to an error page.
+      expect(screen.queryByRole("button", { name: "Leave now", hidden: true })).toBeNull();
+      online = true;
+      await pass(3100);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    test("offers to leave with no connection only when the device has the page", async () => {
+      online = false;
+      vi.stubGlobal("navigator", {
+        serviceWorker: { controller: {}, getRegistration: async () => ({ scope: "https://example.test/tasks/" }) },
+      });
+      vi.stubGlobal("caches", { match: async (url: string) => (String(url) === "https://example.test/tasks/" ? {} : undefined) });
+      running();
+      fireEvent.click(button("Exit tutorial"));
+      await pass(10);
+      expect(reload).not.toHaveBeenCalled();
+      fireEvent.click(button("Leave now"));
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    test("waits for real saves sent before the tutorial", async () => {
+      const { sandbox } = running();
+      let waiting = true;
+      sandbox.saving = () => waiting;
+      fireEvent.click(button("Exit tutorial"));
+      await pass(3000);
+      expect(reload).not.toHaveBeenCalled();
+      waiting = false;
+      await pass(100);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    test("waits for the points to be recorded", async () => {
+      let record = (_: boolean) => {};
+      onComplete.mockReturnValue(new Promise<boolean>((done) => (record = done)));
+      running();
+      fireEvent.click(button("Start"));
+      fireEvent.click(button("Skip this step"));
+      fireEvent.click(button("Skip this step"));
+      fireEvent.click(button("Finish"));
+      fireEvent.click(button("Done"));
+      await pass(1000);
+      expect(reload).not.toHaveBeenCalled();
+      record(true);
+      await pass(100);
+      expect(reload).toHaveBeenCalledTimes(1);
+      onComplete.mockReset();
+    });
+
+    test("starting another tutorial calls off leaving", async () => {
+      online = false;
+      const sandbox = new Sandbox();
+      mount(sandbox, new Set(), "lead");
+      act(() => opener?.());
+      fireEvent.click(screen.getAllByRole("button", { name: "Start", hidden: true })[0]);
+      const seen: boolean[] = [];
+      sandbox.subscribe(() => seen.push(sandbox.active));
+      fireEvent.click(button("Exit tutorial"));
+      await pass(10);
+      act(() => opener?.());
+      fireEvent.click(screen.getByText("Leads only.").closest("li")!.querySelector("button")!);
+      online = true;
+      await pass(10_000);
+      expect(reload).not.toHaveBeenCalled();
+      expect(sandbox.active).toBe(true);
+      expect(screen.queryByRole("status", { hidden: true })).toBeNull();
+      // Closed and opened again: an app watching for the end of a run sees it.
+      expect(seen.slice(0, 2)).toEqual([false, true]);
+    });
+
+    test("taken off the page with no way back, the page works again", async () => {
+      online = false;
+      const { sandbox, view } = running();
+      view.unmount();
+      await pass(10);
+      expect(reload).not.toHaveBeenCalled();
+      expect(sandbox.active).toBe(false);
+      expect(document.body.inert).toBe(false);
+    });
+
+    test("the way out works again if the page did not go", async () => {
+      running();
+      const out = () => button("Exit tutorial") as HTMLButtonElement;
+      fireEvent.click(out());
+      await pass(10);
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(out().disabled).toBe(true);
+      await pass(3000);
+      expect(out().disabled).toBe(false);
+      fireEvent.click(out());
+      await pass(10);
+      expect(reload).toHaveBeenCalledTimes(2);
+    });
+
+    test("taken off the page, and the new page never came: this one works again", async () => {
+      const { sandbox, view } = running();
+      view.unmount();
+      await pass(10);
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(document.body.inert).toBe(true);
+      await pass(15_000);
+      expect(document.body.inert).toBe(false);
+      expect(sandbox.active).toBe(false);
+    });
+
+    // Chrome runs window's listeners in the order they were added. This DOM
+    // does not, so what is checked is that ours is there from the start.
+    test("the app's own Leave site? question is stopped as soon as the runner is loaded", async () => {
+      vi.resetModules();
+      const add = vi.spyOn(window, "addEventListener");
+      await import("./leave");
+      const ours = add.mock.calls.find(([type]) => type === "beforeunload")?.[1];
+      add.mockRestore();
+      expect(ours).toBeDefined();
+      const asked = vi.fn((event: Event) => event.preventDefault());
+      window.addEventListener("beforeunload", asked);
+      expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+      expect(asked).not.toHaveBeenCalled();
+      window.removeEventListener("beforeunload", asked);
+      window.removeEventListener("beforeunload", ours as EventListener, true);
+    });
+
+    test("an editor that warns before leaving counts as unsaved", () => {
+      const warn = (event: Event) => event.preventDefault();
+      mount(new Sandbox());
+      window.addEventListener("beforeunload", warn);
+      act(() => opener?.());
+      expect(screen.getByText(/Save your changes/)).toBeTruthy();
+      fireEvent.click(button("Close"));
+      window.removeEventListener("beforeunload", warn);
+      act(() => opener?.());
+      expect(screen.queryByText(/Save your changes/)).toBeNull();
+    });
+
+    test("rich text counts as typed", () => {
+      const editor = document.createElement("div");
+      editor.setAttribute("contenteditable", "true");
+      document.body.append(editor);
+      mount(new Sandbox());
+      editor.innerHTML = "<p>Half <b>a note</b></p>";
+      fireEvent.input(editor);
+      act(() => opener?.());
+      expect(screen.getByText(/Save your changes/)).toBeTruthy();
+      editor.remove();
+    });
+
+    test.each([true, false])("a tutorial started by a link does not start again on the new page (finished: %s)", async (finished) => {
+      window.history.replaceState(null, "", "/?tutorial=add&keep=1");
+      const sandbox = new Sandbox();
+      const view = mount(sandbox);
+      fireEvent.click(button("Start"));
+      if (finished) {
+        fireEvent.click(button("Skip this step"));
+        fireEvent.click(button("Skip this step"));
+        fireEvent.click(button("Finish"));
+        fireEvent.click(button("Done"));
+      } else fireEvent.click(button("Exit tutorial"));
+      await pass(10);
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(window.location.search).toBe("?keep=1");
+      view.unmount();
+      const next = new Sandbox();
+      mount(next, new Set(finished ? ["add"] : []));
+      await pass(5000);
+      expect(next.active).toBe(false);
+    });
+
+    test("a list opened over typed text asks to save it first, and only then", () => {
+      const field = document.createElement("textarea");
+      document.body.append(field);
+      mount(new Sandbox());
+      act(() => opener?.());
+      expect(screen.queryByText(/Save your changes/)).toBeNull();
+      fireEvent.click(button("Close"));
+      fireEvent.input(field, { target: { value: "Half a note" } });
+      act(() => opener?.());
+      expect(screen.getByText(/Save your changes/)).toBeTruthy();
+      // Sent, and so emptied by the app; or its page left.
+      fireEvent.click(button("Close"));
+      field.value = "";
+      act(() => opener?.());
+      expect(screen.queryByText(/Save your changes/)).toBeNull();
+      field.remove();
+    });
   });
 });
