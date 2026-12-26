@@ -102,10 +102,6 @@ export function GroveTutorials({ tutorials, pathname, navigate, groveHref = "/" 
         ),
     [grove, appSlug],
   );
-  const register = useCallback(
-    (open: (() => void) | null, badge?: string) => slot.registerTutorials?.(open, badge),
-    [slot],
-  );
   if (me?.status !== "active") return null;
   return (
     <TutorialRunner
@@ -119,7 +115,7 @@ export function GroveTutorials({ tutorials, pathname, navigate, groveHref = "/" 
       pathname={pathname}
       navigate={navigate}
       allHref={`${groveHref.replace(/\/$/, "")}/tutorials`}
-      register={register}
+      register={slot.registerTutorials}
     />
   );
 }

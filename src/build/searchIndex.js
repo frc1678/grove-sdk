@@ -21,12 +21,14 @@
 // search.
 //
 // src/grove-index.ts imports defineGroveIndex from
-// "@frc1678/grove-sdk/search-index", which is this file alone. The /build
-// entry also pulls in git and the filesystem, so an app's nav that imported
+// "@frc1678/grove-sdk/search-index", which is this file. The /build entry
+// also pulls in git and the filesystem, so an app's nav that imported
 // its entries through /build would drag Node modules into the browser.
 //
 // Plain JavaScript on purpose: Node loads this file directly from
 // node_modules, and refuses to strip types from anything under there.
+
+import { jsonAssetPlugin, text } from "./jsonAsset.js";
 
 export const INDEX_FILE = "grove-index.json";
 export const INDEX_VERSION = 1;
@@ -50,15 +52,6 @@ function pathProblem(path) {
   if (/\s/.test(path)) return "path must not contain whitespace";
   if (path.includes("://")) return 'path must not contain "://"';
   return undefined;
-}
-
-function text(value, name, max) {
-  if (typeof value !== "string") return { problem: `${name} is required and must be a string` };
-  const trimmed = value.trim();
-  if (trimmed.length < 1 || trimmed.length > max) {
-    return { problem: `${name} must be 1–${max} characters once trimmed` };
-  }
-  return { value: trimmed };
 }
 
 /**
@@ -140,23 +133,5 @@ export function groveIndex(entries) {
   // Checked when vite.config.ts loads, so `vite dev` refuses a bad index as
   // loudly as `vite build` does.
   const body = groveIndexJson(entries);
-  let base = "/";
-
-  return {
-    name: "grove-index",
-    configResolved(config) {
-      base = config.base.endsWith("/") ? config.base : `${config.base}/`;
-    },
-    generateBundle() {
-      this.emitFile({ type: "asset", fileName: INDEX_FILE, source: body });
-    },
-    // So a local Grove can read the index from a running app.
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if ((req.url ?? "").split("?")[0] !== `${base}${INDEX_FILE}`) return next();
-        res.setHeader("Content-Type", "application/json");
-        res.end(body);
-      });
-    },
-  };
+  return jsonAssetPlugin({ name: "grove-index", fileName: INDEX_FILE, body });
 }

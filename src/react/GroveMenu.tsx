@@ -27,6 +27,39 @@ export function useCloseMenu(): () => void {
   return useContext(CloseContext);
 }
 
+// Keeps a <dialog>'s modal state and React's in step.
+export function useModalDialog() {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+
+  // Closed on the spot, not on the next render: an item that opens another
+  // dialog (the tutorial, the report sheet) must find this one already out
+  // of the top layer, or this one's closing hands focus back to its button
+  // after the new dialog has taken it.
+  const close = useCallback(() => {
+    const dialog = dialogRef.current;
+    if (dialog?.open === true) dialog.close();
+    setOpen(false);
+  }, []);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog === null) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  // Escape closes the dialog natively, around React; keep the state in step.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog === null) return;
+    dialog.addEventListener("close", close);
+    return () => dialog.removeEventListener("close", close);
+  }, [close]);
+
+  return { dialogRef, open, setOpen, close };
+}
+
 export function GroveMenu({
   label,
   button,
@@ -49,20 +82,9 @@ export function GroveMenu({
   children: ReactNode;
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const { dialogRef, open, setOpen, close } = useModalDialog();
   const panelId = useId();
-  const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<{ top: number; left?: number; right?: number }>({ top: 0 });
-
-  // Closed on the spot, not on the next render: an item that opens another
-  // dialog (the tutorial, the report sheet) must find this one already out
-  // of the top layer, or this one's closing hands focus back to its button
-  // after the new dialog has taken it.
-  const close = useCallback(() => {
-    const dialog = dialogRef.current;
-    if (dialog?.open === true) dialog.close();
-    setOpen(false);
-  }, []);
 
   const show = () => {
     const rect = buttonRef.current?.getBoundingClientRect();
@@ -78,21 +100,6 @@ export function GroveMenu({
     }
     setOpen(true);
   };
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog === null) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
-
-  // Escape closes the dialog natively, around React; keep the state in step.
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog === null) return;
-    dialog.addEventListener("close", close);
-    return () => dialog.removeEventListener("close", close);
-  }, [close]);
 
   // Placed once, on opening: rotating a phone or crossing a breakpoint can
   // hide the button it hangs from, so it closes rather than float loose.

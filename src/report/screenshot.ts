@@ -36,7 +36,7 @@ export function preloadCapture(): void {
 // viewport — so `exclude` keeps it out of its own picture, and the crop is
 // taken from where the page was when the capture began.
 export async function captureViewport(
-  exclude?: (element: Element) => boolean,
+  exclude: (element: Element) => boolean,
 ): Promise<HTMLCanvasElement> {
   const viewport = {
     width: window.innerWidth,
@@ -53,8 +53,7 @@ export async function captureViewport(
     scale,
     backgroundColor,
     timeout: 5000,
-    filter:
-      exclude === undefined ? null : (node) => !(node instanceof Element && exclude(node)),
+    filter: (node) => !(node instanceof Element && exclude(node)),
   });
   const width = Math.round(viewport.width * scale);
   const height = Math.round(viewport.height * scale);

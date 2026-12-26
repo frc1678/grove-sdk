@@ -360,7 +360,6 @@ function Shell({
                   )}
                 </>
               }
-              buttonClassName="relative flex size-9 shrink-0 items-center justify-center rounded-md text-foreground hover:bg-accent"
               panelClassName="w-[min(15rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-xl"
             >
               {/* The pages, one to a row, while the nav is folded away; from
