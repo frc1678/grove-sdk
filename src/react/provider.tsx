@@ -25,7 +25,7 @@ import { ReportProvider } from "../report";
 import { GroveUsage } from "../usage/GroveUsage";
 import { SandboxConvexClient } from "../sandbox/client";
 import { groveApi, type Me } from "./api";
-import { clearLastSeen } from "./lastSeen";
+import { clearLastSeen, dropWaitingLastSeen } from "./lastSeen";
 import { meFromToken, tokenIsUsable } from "./session";
 import { suppressUnloadPrompts } from "./unloadPrompt";
 
@@ -272,6 +272,10 @@ function GroveAuthCapture({
     clearLastSeen();
     await authSignOut();
   }, [authSignOut]);
+  // Signed out in another tab, which cleared what was stored.
+  useEffect(() => {
+    if (token === null) dropWaitingLastSeen();
+  }, [token]);
 
   // Kept current during render, not in an effect: the app client (a child)
   // runs its effects before this component's, and must see the token the
