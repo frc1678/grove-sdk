@@ -508,7 +508,7 @@ export class CellGridController<Row> implements GridActions {
     try {
       await this.options.write?.(changes);
     } catch (error) {
-      this.toast(`Not saved: ${error instanceof Error ? error.message : String(error)}`, { error: true });
+      this.toast(notSaved(error), { error: true });
       return;
     }
     this.undoStack.push(batch);
@@ -535,7 +535,7 @@ export class CellGridController<Row> implements GridActions {
       await this.options.write(changes);
     } catch (error) {
       from.push(batch);
-      this.toast(`Not saved: ${error instanceof Error ? error.message : String(error)}`, { error: true });
+      this.toast(notSaved(error), { error: true });
       return;
     }
     to.push(batch);
@@ -735,6 +735,12 @@ export class CellGridController<Row> implements GridActions {
   ownsTarget(target: Element) {
     return this.el?.contains(target) || target.closest(POPUP) !== null;
   }
+}
+
+// Some errors say it themselves (TutorialModeError).
+function notSaved(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.startsWith("Not saved") ? message : `Not saved: ${message}`;
 }
 
 const plural = (n: number) => `${n} cell${n === 1 ? "" : "s"}`;
