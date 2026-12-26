@@ -87,6 +87,22 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
   own copy handler, so the copied text is the grid's, not the browser
   selection's.
 
+## Files loaded later (`src/react/loadChunk.ts`, `groveLazy.tsx`)
+
+- Static hosting answers a missing file with `index.html` and a 200, so a
+  file a deploy removed looks like a broken script, not a 404. Compare the
+  served page's entry script with the running one to tell a deploy from a
+  bad connection.
+- The module standard lets a browser refuse a specifier for the page's whole
+  life once its import failed, so a retry is a bonus and the reload is the
+  fix. Do not retry with a changed address (`?t=1`): that loads a second copy
+  of the module, and every file it imports still has its old address.
+- Guard the reload per file, not per tab. A page that loads two files would
+  otherwise clear the guard with the one that works and reload forever for
+  the one that does not.
+- "Has something been typed" is tracked from `input` events, not from field
+  values: a form that opens filled in would block every reload.
+
 ## Open follow-up (as of 2026-12-01)
 
 A stuck loading spinner (for example after a stale refresh token) has no

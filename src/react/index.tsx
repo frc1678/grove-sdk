@@ -134,3 +134,7 @@ export { suppressUnloadPrompts } from "./unloadPrompt";
 // "Chime was updated. Reload". GroveShell already does this; for a page
 // that draws its own header.
 export { useUpdateNotice } from "./updateNotice";
+// A part of the app in a file of its own, and what to do when that file
+// does not come: a deploy replaced it, or the network dropped.
+export { ChunkError, groveLazy, type ChunkErrorProps, type GroveLazy, type GroveLazyOptions } from "./groveLazy";
+export { ChunkLoadError, loadChunk, type ChunkTrouble, type LoadChunkOptions } from "./loadChunk";
