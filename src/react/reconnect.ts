@@ -17,35 +17,53 @@ import type { ConvexReactClient } from "convex/react";
 // never more often than this however often a page is shown.
 const SPREAD_MS = 300;
 const AT_MOST_EVERY_MS = 3_000;
-// A try that has gone this long without an answer was most likely started
-// on a connection that is gone. Convex gives it a minute.
+// Two limits on a try that has had no answer. Both grow each time they close
+// one and start over once a socket opens, so a venue's Wi-Fi so slow that
+// connecting takes most of a minute still gets there: only so many tries are
+// cut short before one is left its full time.
+//
+// When someone comes back to the page: a try this old was most likely
+// started on a connection that is gone.
 const HUNG_MS = 4_000;
-// The same with nobody coming back to the page. Convex stops waiting for
-// such a try after a minute but leaves its socket connecting, and Chrome
-// holds every later socket to that address behind it.
+// With nobody coming back. Convex stops waiting for a try after a minute,
+// but leaves its socket connecting, and Chrome holds every later socket to
+// that address behind it. So never sooner than Convex in the end, but always.
 const GIVE_UP_MS = 20_000;
+const CONVEX_GIVES_UP_MS = 60_000;
 
 /** @internal The sockets a client opens, so a hung one can be given up on. */
 export function trackSockets() {
   let latest: { socket: WebSocket; startedAt: number } | null = null;
-  if (typeof WebSocket === "undefined") return { webSocketConstructor: undefined, hung: () => null };
+  let hungMs = HUNG_MS;
+  let giveUpMs = GIVE_UP_MS;
+  if (typeof WebSocket === "undefined") return { webSocketConstructor: undefined, takeHung: () => null };
   class TrackedWebSocket extends WebSocket {
     constructor(url: string | URL, protocols?: string | string[]) {
       super(url, protocols);
       latest = { socket: this, startedAt: Date.now() };
+      this.addEventListener("open", () => {
+        hungMs = HUNG_MS;
+        giveUpMs = GIVE_UP_MS;
+      });
       setTimeout(() => {
-        if (this.readyState === 0) this.close();
-      }, GIVE_UP_MS);
+        if (this.readyState !== 0) return;
+        giveUpMs = Math.min(giveUpMs * 2, CONVEX_GIVES_UP_MS + 1_000);
+        this.close();
+      }, giveUpMs);
     }
   }
   return {
     webSocketConstructor: TrackedWebSocket as typeof WebSocket,
-    hung: () =>
-      latest !== null && latest.socket.readyState === 0 && Date.now() - latest.startedAt > HUNG_MS ? latest.socket : null,
+    /** The try under way, if it is old enough to close. The next must be twice as old. */
+    takeHung: () => {
+      if (latest === null || latest.socket.readyState !== 0 || Date.now() - latest.startedAt <= hungMs) return null;
+      hungMs *= 2;
+      return latest.socket;
+    },
   };
 }
 
-type Connection = { client: Pick<ConvexReactClient, "connectionState">; hung: () => WebSocket | null };
+type Connection = { client: Pick<ConvexReactClient, "connectionState">; takeHung: () => WebSocket | null };
 
 /** @internal Returns the function that stops it. */
 export function reconnectOnReturn(connections: Connection[]): () => void {
@@ -61,8 +79,8 @@ export function reconnectOnReturn(connections: Connection[]): () => void {
       const down = connections.filter(({ client }) => !client.connectionState().isWebSocketConnected);
       if (down.length === 0) return;
       last = Date.now();
-      for (const { hung } of down) {
-        const socket = hung();
+      for (const { takeHung } of down) {
+        const socket = takeHung();
         // Convex's own close handler was added first, so by the time this
         // one runs it is waiting between tries.
         socket?.addEventListener("close", tryNow, { once: true });

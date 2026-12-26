@@ -174,7 +174,7 @@ export function GroveProvider({
     const appSockets = trackSockets();
     const grove = new ConvexReactClient(groveUrl, { ...CLIENT_OPTIONS, webSocketConstructor: groveSockets.webSocketConstructor });
     const app = new SandboxConvexClient(appUrl, { ...CLIENT_OPTIONS, webSocketConstructor: appSockets.webSocketConstructor });
-    return { grove, app, connections: [{ client: grove, hung: groveSockets.hung }, { client: app, hung: appSockets.hung }] };
+    return { grove, app, connections: [{ client: grove, takeHung: groveSockets.takeHung }, { client: app, takeHung: appSockets.takeHung }] };
   }, [groveUrl, appUrl]);
   useEffect(() => reconnectOnReturn(clients.connections), [clients]);
   return (

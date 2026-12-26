@@ -9,7 +9,8 @@ import { reconnectOnReturn, trackSockets } from "./reconnect";
 // upgrade, look for that listener in its web_socket_manager.
 
 // "refuse" closes a new socket at once; "hang" never answers it.
-let network: "up" | "refuse" | "hang" = "up";
+// A number is a slow link: it answers after that many milliseconds.
+let network: "up" | "refuse" | "hang" | number = "up";
 const sockets: Socket[] = [];
 class Socket extends EventTarget {
   static readonly CONNECTING = 0;
@@ -27,12 +28,15 @@ class Socket extends EventTarget {
     // As a browser does: handlers set as properties run in the order they
     // were set, among the listeners.
     this.addEventListener("close", (event) => this.onclose?.(Object.assign(event, { code: 1006, reason: "" })));
-    if (network === "up") {
-      queueMicrotask(() => {
-        this.readyState = 1;
-        this.onopen?.();
-      });
-    } else if (network === "refuse") queueMicrotask(() => this.close());
+    this.addEventListener("open", () => this.onopen?.());
+    const open = () => {
+      if (this.readyState !== 0) return;
+      this.readyState = 1;
+      this.dispatchEvent(new Event("open"));
+    };
+    if (network === "up") queueMicrotask(open);
+    else if (typeof network === "number") setTimeout(open, network);
+    else if (network === "refuse") queueMicrotask(() => this.close());
   }
   send() {}
   close() {
@@ -64,7 +68,7 @@ beforeEach(async () => {
     logger: false,
   });
   client.watchQuery(anyApi.a!.b!, {}).onUpdate(() => undefined);
-  stop = reconnectOnReturn([{ client, hung: tracked.hung }]);
+  stop = reconnectOnReturn([{ client, takeHung: tracked.takeHung }]);
   await vi.advanceTimersByTimeAsync(10);
   expect(connected()).toBe(true);
 });
@@ -79,7 +83,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function drop(how: "refuse" | "hang", ms: number) {
+async function drop(how: typeof network, ms: number) {
   network = how;
   sockets.at(-1)!.close();
   await vi.advanceTimersByTimeAsync(ms);
@@ -141,4 +145,46 @@ test("nothing is fired while connected, hidden, or known to be offline", async (
   await vi.advanceTimersByTimeAsync(400);
   window.removeEventListener("online", online);
   expect(online).not.toHaveBeenCalled();
+});
+
+// How long until the link is back, with someone returning to the page every
+// `returnsMs`. Convex pings nobody here, so stop at the first connection.
+async function untilConnected(returnsMs?: number) {
+  for (let ms = 0; ms < 300_000; ms += 500) {
+    if (connected()) return ms;
+    if (returnsMs !== undefined && ms % returnsMs === 0) comeBack();
+    await vi.advanceTimersByTimeAsync(500);
+  }
+  return Infinity;
+}
+
+test.each([25_000, 45_000, 58_000])("a link that takes %i ms to answer still connects, with or without returns to the page", async (answerMs) => {
+  await drop("refuse", 1_000);
+  network = answerMs;
+  expect(await untilConnected()).toBeLessThan(150_000);
+  await drop("refuse", 1_000);
+  network = answerMs;
+  expect(await untilConnected(5_000)).toBeLessThan(250_000);
+});
+
+test.each([6_000, 8_000, 10_000])("a link that takes %i ms to answer connects even with a return to the page every five seconds", async (answerMs) => {
+  await drop("refuse", 1_000);
+  network = answerMs;
+  expect(await untilConnected(5_000)).toBeLessThan(45_000);
+});
+
+test("after a long outage the first return is as quick as after a short one, and so is the next outage's", async () => {
+  for (let outage = 0; outage < 2; outage += 1) {
+    network = "hang";
+    sockets.at(-1)!.close();
+    await vi.advanceTimersByTimeAsync(400_000);
+    // Six seconds into a try, so there is one to give up on.
+    for (const tries = sockets.length; sockets.length === tries; ) await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(connected()).toBe(false);
+    network = "up";
+    comeBack();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(connected()).toBe(true);
+  }
 });

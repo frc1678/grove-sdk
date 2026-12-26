@@ -97,6 +97,9 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
 - A socket that hangs while connecting is worse than one refused. Convex
   gives up on it after a minute without closing it, and Chrome queues later
   sockets to that address behind it. Close it.
+- Any fixed limit on connecting cuts off a link slower than the limit for
+  good. Let the limit grow with each try it closes, and start over once a
+  socket opens.
 - In a test, a client whose socket never opened does not finish `close()`
   until that socket closes.
 
