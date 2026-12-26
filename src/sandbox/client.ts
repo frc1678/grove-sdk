@@ -55,6 +55,23 @@ export class SandboxConvexClient extends ConvexReactClient {
     };
   }
 
+  private auth: Parameters<ConvexReactClient["setAuth"]> | null = null;
+
+  override setAuth(...auth: Parameters<ConvexReactClient["setAuth"]>): void {
+    this.auth = auth;
+    super.setAuth(...auth);
+  }
+
+  override clearAuth(): void {
+    this.auth = null;
+    super.clearAuth();
+  }
+
+  /** @internal Asks for the token again and sends it, without signing anyone out. */
+  sendNewToken(): void {
+    if (this.auth !== null) super.setAuth(...this.auth);
+  }
+
   override watchQuery<Query extends FunctionReference<"query">>(
     query: Query,
     ...argsAndOptions: any[]

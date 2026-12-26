@@ -27,7 +27,7 @@ import { SandboxConvexClient } from "../sandbox/client";
 import { groveApi, type Me } from "./api";
 import { clearLastSeen, dropWaitingLastSeen } from "./lastSeen";
 import { reconnectOnReturn, trackSockets } from "./reconnect";
-import { tokenIsUsable } from "./session";
+import { meFromToken, tokenIsUsable } from "./session";
 import { suppressUnloadPrompts } from "./unloadPrompt";
 
 // One provider gives an app both halves of the Grove contract:
@@ -109,8 +109,56 @@ export type GroveProviderProps = {
 // running when the Onshape panel reloads — and inside an iframe the prompt
 // blocks the host page too: Cancel leaves the panel stuck. Off for both
 // clients; a mutation lost to a closed tab is not worth that.
+//
+// A stored token the deployment accepts is kept until shortly before it
+// expires. By default Convex swaps it for a new one straight after it is
+// accepted, on every launch: an action and a mutation on the Grove for a
+// token nobody needed. (It does not run the page's queries again: the backend
+// sees the same person with the same claims.) What the swap did give was a
+// token with the person's current role; useTokenFollowsAccount sees to that.
 /** @internal Exported for tests. */
-export const CLIENT_OPTIONS = { unsavedChangesWarning: false } as const;
+export const CLIENT_OPTIONS = { unsavedChangesWarning: false, initialAuthTokenReuse: true } as const;
+
+// The Grove's client, which trades an expired token before connecting rather
+// than after. Convex sends whatever token it is given first, so someone back
+// after an hour (the life of a token) had their token refused, the socket
+// dropped, and only then a new one fetched and a second socket opened, with
+// both deployments' first answers waiting behind all of it.
+/** @internal Exported for tests. */
+export class GroveClient extends ConvexReactClient {
+  private auth: Parameters<ConvexReactClient["setAuth"]> | null = null;
+
+  override setAuth(...auth: Parameters<ConvexReactClient["setAuth"]>): void {
+    this.auth = auth;
+    this.authenticate(tokenIsUsable);
+  }
+
+  override clearAuth(): void {
+    this.auth = null;
+    super.clearAuth();
+  }
+
+  /** Trades the session's token for a new one now, without signing anyone out. */
+  renewToken(): void {
+    this.authenticate(() => false);
+  }
+
+  private authenticate(isGood: (token: string) => boolean): void {
+    if (this.auth === null) return;
+    const [fetchToken, ...listeners] = this.auth;
+    super.setAuth(async (args) => {
+      const token = await fetchToken(args);
+      if (args.forceRefreshToken || typeof token !== "string" || isGood(token)) return token;
+      try {
+        return await fetchToken({ forceRefreshToken: true });
+      } catch {
+        // No network. The old token goes out once there is one, and if it is
+        // refused Convex gets a new one itself.
+        return token;
+      }
+    }, ...listeners);
+  }
+}
 
 // @convex-dev/auth's own prompt, during a token refresh, has no option:
 // stopped before it runs (./unloadPrompt.ts). On import, so it is in place
@@ -172,7 +220,7 @@ export function GroveProvider({
   const clients = useMemo(() => {
     const groveSockets = trackSockets();
     const appSockets = trackSockets();
-    const grove = new ConvexReactClient(groveUrl, { ...CLIENT_OPTIONS, webSocketConstructor: groveSockets.webSocketConstructor });
+    const grove = new GroveClient(groveUrl, { ...CLIENT_OPTIONS, webSocketConstructor: groveSockets.webSocketConstructor });
     const app = new SandboxConvexClient(appUrl, { ...CLIENT_OPTIONS, webSocketConstructor: appSockets.webSocketConstructor });
     return { grove, app, connections: [{ client: grove, takeHung: groveSockets.takeHung }, { client: app, takeHung: appSockets.takeHung }] };
   }, [groveUrl, appUrl]);
@@ -236,11 +284,14 @@ function GroveAuthCapture({
   // moment isAuthenticated flips.
   const tokenRef = useRef<string | null>(token);
   tokenRef.current = token;
-  const waiters = useRef<((token: string | null) => void)[]>([]);
+  // Only a different token ends a wait. The app client, a child, can start
+  // waiting in the same commit that first reads the stored token, before
+  // this effect runs for that token; it must not be handed it as the new one.
+  const waiters = useRef<{ previous: string | null; resolve: (token: string | null) => void }[]>([]);
   useEffect(() => {
     const pending = waiters.current;
-    waiters.current = [];
-    for (const resolve of pending) resolve(token);
+    waiters.current = pending.filter((waiter) => waiter.previous === token);
+    for (const waiter of pending) if (waiter.previous !== token) waiter.resolve(token);
   }, [token]);
 
   const waitForNewToken = useCallback(
@@ -251,14 +302,17 @@ function GroveAuthCapture({
           return;
         }
         const timer = setTimeout(() => {
-          waiters.current = waiters.current.filter((waiter) => waiter !== onToken);
+          waiters.current = waiters.current.filter((waiter) => waiter !== entry);
           resolve(tokenRef.current);
         }, timeoutMs);
-        const onToken = (next: string | null) => {
-          clearTimeout(timer);
-          resolve(next);
+        const entry = {
+          previous,
+          resolve: (next: string | null) => {
+            clearTimeout(timer);
+            resolve(next);
+          },
         };
-        waiters.current.push(onToken);
+        waiters.current.push(entry);
       }),
     [],
   );
@@ -314,10 +368,17 @@ const TOKEN_WAIT_MS = 8000;
 /** @internal Exported for tests; not re-exported from the package entry. */
 export function useGroveTokenBridge() {
   const { isLoading, isAuthenticated, token, tokenRef, waitForNewToken } = useGrove();
-  const fetchAccessToken = useCallback(
-    async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
+  // The token the app client was last given.
+  const handed = useRef<string | null>(null);
+  const nextToken = useCallback(
+    async (forceRefreshToken: boolean) => {
       const current = tokenRef.current;
-      if (forceRefreshToken) return await waitForNewToken(current, TOKEN_WAIT_MS);
+      if (forceRefreshToken) {
+        // The Grove may already have rotated the one the app client had.
+        // Waiting for another would take the whole of TOKEN_WAIT_MS.
+        if (current !== null && handed.current !== null && current !== handed.current) return current;
+        return await waitForNewToken(current, TOKEN_WAIT_MS);
+      }
       // A stored token past its expiry would only be refused, and the
       // refusal costs a dropped socket. The Grove's client is already
       // trading it for a new one, so wait for that instead. Convex holds the
@@ -326,6 +387,13 @@ export function useGroveTokenBridge() {
         return await waitForNewToken(current, TOKEN_WAIT_MS);
       }
       return current;
+    },
+    [tokenRef, waitForNewToken],
+  );
+  const fetchAccessToken = useCallback(
+    async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
+      handed.current = await nextToken(forceRefreshToken);
+      return handed.current;
     },
     // Deliberately stable across a token rotation, which is why `token` is not
     // a dependency. ConvexProviderWithAuth keeps this callback in an effect's
@@ -337,7 +405,7 @@ export function useGroveTokenBridge() {
     // schedules a forceRefreshToken refetch before the JWT expires, which
     // waitForNewToken answers with the rotated token. Sign-out and sign-in
     // still flip isAuthenticated, which re-runs Convex's effect as it should.
-    [tokenRef, waitForNewToken],
+    [nextToken],
   );
   // While the Grove is still making up its mind, a stored token stands in
   // for its answer. Both values are the same before and after the Grove
@@ -347,6 +415,31 @@ export function useGroveTokenBridge() {
   return useMemo(
     () => ({ isLoading: stillLoading, isAuthenticated: hasSession, fetchAccessToken }),
     [stillLoading, hasSession, fetchAccessToken],
+  );
+}
+
+// What a token says about a person was true when it was issued, and the apps'
+// deployments go by it. So when the Grove's live answer says something else
+// (someone was made a lead, or archived), the token is traded for a new one,
+// which both deployments then get. Once per answer: a Grove that keeps
+// issuing a token that disagrees with its own answer is not asked for ever.
+function useTokenFollowsAccount() {
+  const { grove, app, tokenRef, waitForNewToken } = useGrove();
+  const renewedFor = useRef<string | null>(null);
+  return useCallback(
+    (me: Me | null) => {
+      const token = tokenRef.current;
+      const claimed = meFromToken(token);
+      if (me === null || claimed === null || claimed._id !== me._id || !(grove instanceof GroveClient)) return;
+      const say = (who: Me) => [who.role, who.effectiveRole ?? who.role, who.status ?? "active"].join(" ");
+      if (say(me) === say(claimed) || renewedFor.current === say(me)) return;
+      renewedFor.current = say(me);
+      grove.renewToken();
+      void waitForNewToken(token, TOKEN_WAIT_MS).then((next) => {
+        if (next !== null && next !== token) app.sendNewToken();
+      });
+    },
+    [grove, app, tokenRef, waitForNewToken],
   );
 }
 
@@ -377,6 +470,7 @@ function GroveReport({
 }) {
   const { grove, isAuthenticated } = useGrove();
   const [me, setMe] = useState<{ id: string; role?: string } | null>(null);
+  const followAccount = useTokenFollowsAccount();
   useEffect(() => {
     if (!isAuthenticated) {
       setMe(null);
@@ -390,6 +484,7 @@ function GroveReport({
       try {
         const value = watch.localQueryResult();
         if (value === undefined) return;
+        followAccount(value);
         setMe((current) => {
           const next = value === null ? null : { id: value._id, role: value.effectiveRole ?? value.role };
           return current?.id === next?.id && current?.role === next?.role ? current : next;
@@ -400,7 +495,7 @@ function GroveReport({
     };
     read();
     return watch.onUpdate(read);
-  }, [grove, isAuthenticated]);
+  }, [grove, isAuthenticated, followAccount]);
   return (
     <ReportProvider client={grove} app={app} version={version} user={me}>
       {children}
