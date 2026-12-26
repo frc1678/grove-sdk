@@ -1,7 +1,7 @@
 import { useQuery } from "convex/react";
 import { getFunctionName, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
 import type { Value } from "convex/values";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useReducer } from "react";
 import { keepLastSeen, lastSeenKey, readLastSeen } from "./lastSeen";
 import { useGrove } from "./provider";
 import { readTokenClaims } from "./session";
@@ -42,12 +42,14 @@ export function useCachedQuery<Query extends FunctionReference<"query">>(
   const { token, app, appSlug, appVersion } = useGrove();
   const userId = useMemo(() => readTokenClaims(token)?.sub?.split("|")[0] || null, [token]);
   const skipped = args === "skip";
-  const key = userId === null || skipped ? null : lastSeenKey(appSlug, appVersion, userId, getFunctionName(query));
+  const name = getFunctionName(query);
+  const key = userId === null || skipped ? null : lastSeenKey(appSlug, appVersion, userId, name);
 
   const revive = options?.revive;
   const seen = useMemo(() => {
     if (key === null) return undefined;
-    const stored = readLastSeen(key) as FunctionReturnType<Query> | undefined;
+    const unsaved = app.unsaved?.heldFor(name, key);
+    const stored = (unsaved !== undefined ? unsaved : readLastSeen(key)) as FunctionReturnType<Query> | undefined;
     if (stored === undefined) return undefined;
     try {
       return revive === undefined ? stored : revive(stored);
@@ -59,12 +61,21 @@ export function useCachedQuery<Query extends FunctionReference<"query">>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
+  const [settled, onSettled] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
     // In a tutorial the answers on screen are practice data, some of it
     // made up in the browser: never what the next real visit should open on.
     if (key === null || live === undefined || app.sandbox?.active) return;
+    // Nor is a change the server has not accepted (an optimistic update):
+    // closed now, the page would open on it next time as if it were saved.
+    // The last saved answer stays stored, and this looks again once the
+    // change has settled, which may be with the very same answer.
+    if (app.unsaved?.has(name)) {
+      app.unsaved.hold(name, key, live);
+      return app.unsaved.onSettled(onSettled);
+    }
     keepLastSeen(key, live as Value);
-  }, [key, live, app]);
+  }, [key, name, live, app, settled]);
 
   // Not `live ?? seen`: a live null is an answer ("there is none now"), and
   // must replace what was there last time.

@@ -2,6 +2,7 @@ import { ConvexReactClient, type ConvexReactClientOptions, type Watch } from "co
 import { getFunctionName, makeFunctionReference, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { Sandbox, type SandboxOptions } from "./sandbox";
+import { UnsavedAnswers } from "./unsaved";
 
 // How long a practised write takes to "save". Long enough that a button's
 // saving state shows, as it would against the server.
@@ -29,6 +30,8 @@ export class TutorialModeError extends Error {
 // covers every hook in every app with no change to the app.
 export class SandboxConvexClient extends ConvexReactClient {
   readonly sandbox: Sandbox;
+  /** @internal Which answers show a change still being saved (./unsaved.ts). */
+  readonly unsaved = new UnsavedAnswers();
   // What the page is watching, by function name then by arguments, so an
   // effect can read a query without knowing its arguments (box.readAll).
   private readonly watched = new Map<string, Map<string, { args: Record<string, unknown>; count: number }>>();
@@ -120,10 +123,14 @@ export class SandboxConvexClient extends ConvexReactClient {
   ): Promise<Awaited<Mutation["_returnType"]>> {
     const practised = this.practise("mutation", mutation, argsAndOptions[0]);
     if (practised !== null) return practised as Promise<Awaited<Mutation["_returnType"]>>;
-    return (super.mutation as (...all: unknown[]) => Promise<Awaited<Mutation["_returnType"]>>)(
-      mutation,
-      ...argsAndOptions,
-    );
+    const send = super.mutation as (...all: unknown[]) => Promise<Awaited<Mutation["_returnType"]>>;
+    const [args, options] = argsAndOptions;
+    if (options?.optimisticUpdate === undefined) return send.call(this, mutation, ...argsAndOptions);
+    const { update, settled } = this.unsaved.track(options.optimisticUpdate);
+    const sent = send.call(this, mutation, args, { ...options, optimisticUpdate: update });
+    // The caller gets Convex's own promise; this branch only listens.
+    sent.then(settled, settled);
+    return sent;
   }
 
   override action<Action extends FunctionReference<"action">>(
