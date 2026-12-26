@@ -88,7 +88,10 @@ const MODE_CLASS = "grove-tutorial-mode";
 const STYLE_ID = "grove-tutorial-style";
 // The page moves down by the strip, and the shell's header sticks below it
 // (GroveShell reads --grove-tutorial-top).
-const MODE_CSS = `html.${MODE_CLASS}{--grove-tutorial-top:${STRIP}px}html.${MODE_CLASS} body{padding-top:${STRIP}px}`;
+// useCellGrid's message would sit at the bottom, under the card, so it goes to
+// the top meanwhile, unless the card is up there.
+const CARD_TOP_CLASS = "grove-tutorial-card-top";
+const MODE_CSS = `html.${MODE_CLASS}{--grove-tutorial-top:${STRIP}px}html.${MODE_CLASS} body{padding-top:${STRIP}px}html.${MODE_CLASS}:not(.${CARD_TOP_CLASS}) .grove-grid-toast{top:${STRIP + 8}px;bottom:auto}`;
 
 function points(count: number): string {
   return `${count} point${count === 1 ? "" : "s"}`;
@@ -566,6 +569,11 @@ export function TutorialRunner({
   const cardWidth = phone ? viewport.width - 16 : 368;
   const cardTop = viewport.height - cardHeight - 12;
   const under = box !== null && box.top + box.height > cardTop - 8;
+  const cardOnTop = running && phone && under && !hidden;
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle(CARD_TOP_CLASS, cardOnTop);
+    return () => document.documentElement.classList.remove(CARD_TOP_CLASS);
+  }, [cardOnTop]);
   let cardStyle: React.CSSProperties;
   if (phone) {
     cardStyle = under
@@ -739,12 +747,14 @@ export function TutorialRunner({
                     )}
                   </div>
                 )}
-                {notice && (
-                  <p className="mt-2 rounded-md bg-amber-500/15 px-2 py-1.5 text-xs leading-relaxed text-foreground">
-                    That isn't part of this tutorial, so it was skipped. Nothing was saved.
-                  </p>
-                )}
               </div>
+
+              {/* Below the part that scrolls, so a long step can't hide it. */}
+              {notice && (
+                <p className="mx-4 mb-2 shrink-0 rounded-md bg-amber-500/15 px-2 py-1.5 text-xs leading-relaxed text-foreground">
+                  That isn't part of this tutorial, so it was skipped. Nothing was saved.
+                </p>
+              )}
 
               <div className="flex items-center gap-2 border-t px-4 py-2.5">
                 {run.phase === "intro" && (
