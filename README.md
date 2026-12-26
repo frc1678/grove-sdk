@@ -568,8 +568,10 @@ export default defineConfig({
 
 The worker serves the cached page at once and fetches a fresh one behind
 it, so **a deploy is picked up one launch late**: the launch after a deploy
-still runs the previous build. A reload (the browser's, or an app's own
-"updated, reload" prompt) is the exception and waits for the current page. It never holds data. The page names every script and
+still runs the previous build. The new build's files start downloading five
+seconds in, so they do not hold back the page's own data. A reload (the
+browser's, or an app's own "updated, reload" prompt) is the exception and gets
+the current page. It never holds data. The page names every script and
 stylesheet of its build, lazy parts included, and the worker keeps a page
 only once all of them are on the device, so a cached build keeps working
 after a deploy has taken its files off the server. Paths under the app's

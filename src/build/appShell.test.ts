@@ -127,6 +127,13 @@ function browser(source: string, site: Record<string, () => any>, existingCaches
   const stores = new Map<string, Map<string, any>>(existingCaches.map((name) => [name, new Map()]));
   const fetched: string[] = [];
   const listeners: Record<string, (event: any) => void> = {};
+  // The worker's waits end at once unless held.
+  const full = { on: false };
+  const held: { on: boolean; release: (() => void)[] } = { on: false, release: [] };
+  const setTimeout = (done: () => void) => {
+    if (held.on) held.release.push(done);
+    else done();
+  };
   const self = {
     registration: { scope: `${ORIGIN}/chime/` },
     location: { origin: ORIGIN },
@@ -140,7 +147,10 @@ function browser(source: string, site: Record<string, () => any>, existingCaches
       const store = stores.get(name)!;
       return {
         match: async (url: string) => store.get(url),
-        put: async (url: string, value: any) => void store.set(url, value),
+        put: async (url: string, value: any) => {
+          if (full.on) throw new Error("QuotaExceededError");
+          store.set(url, value);
+        },
         keys: async () => [...store.keys()].map((url) => ({ url })),
         delete: async (request: { url: string }) => store.delete(request.url),
       };
@@ -155,14 +165,19 @@ function browser(source: string, site: Record<string, () => any>, existingCaches
     if (answer === undefined) throw new Error(`offline: ${url}`);
     return answer();
   };
-  vm.runInNewContext(source, { self, caches, fetch, URL, Set, Promise, JSON, Math, RegExp });
+  vm.runInNewContext(source, { self, caches, fetch, setTimeout, URL, Set, Map, Promise, JSON, Math, RegExp });
 
-  async function dispatch(type: string, event: Record<string, unknown> = {}) {
+  // What the page is handed, and separately the work that goes on behind it.
+  async function begin(type: string, event: Record<string, unknown> = {}) {
     const waits: Promise<unknown>[] = [];
     let answer: Promise<any> | undefined;
     listeners[type]!({ ...event, waitUntil: (work: Promise<unknown>) => waits.push(work), respondWith: (work: Promise<any>) => (answer = work) });
     const result = answer === undefined ? undefined : await answer;
-    await Promise.all(waits);
+    return { result, behind: Promise.all(waits) };
+  }
+  async function dispatch(type: string, event: Record<string, unknown> = {}) {
+    const { result, behind } = await begin(type, event);
+    await behind;
     return result;
   }
   const get = (path: string, how: { mode?: string; destination?: string; method?: string; cache?: string } = {}) =>
@@ -170,7 +185,9 @@ function browser(source: string, site: Record<string, () => any>, existingCaches
       request: { url: `${ORIGIN}${path}`, method: how.method ?? "GET", mode: how.mode ?? "cors", destination: how.destination ?? "", cache: how.cache ?? "default" },
     });
   const page = (path: string, cache?: string) => get(path, { mode: "navigate", destination: "document", cache });
-  return { stores, fetched, dispatch, get, page, reload: (path: string) => page(path, "no-cache") };
+  const load = (path: string, cache = "default") =>
+    begin("fetch", { request: { url: `${ORIGIN}${path}`, method: "GET", mode: "navigate", destination: "document", cache } });
+  return { stores, fetched, full, held, load, dispatch, get, page, reload: (path: string) => page(path, "no-cache") };
 }
 
 const SITE = {
@@ -219,6 +236,36 @@ describe("the app shell worker", () => {
     expect((await sw.reload("/chime/events")).body).toContain("index-def.js");
     for (const url of Object.keys(site)) delete site[url];
     expect((await sw.reload("/chime/events")).body).toContain("index-def.js");
+  });
+
+  test.each([
+    ["a launch", "default", []],
+    ["a reload", "no-cache", [`${ORIGIN}/chime/`]],
+  ])("%s is not made to share the connection: the build's files wait until the page has had its turn", async (_, cache, first) => {
+    const site: Record<string, () => any> = { ...SITE };
+    const sw = browser(appShellWorker(), site);
+    await sw.dispatch("install");
+    site[`${ORIGIN}/chime/`] = () => response(PAGE.replaceAll("abc", "def"), "text/html");
+    site[`${ORIGIN}/chime/assets/index-def.js`] = () => response("js2", "text/javascript");
+    site[`${ORIGIN}/chime/assets/index-def.css`] = () => response("css2", "text/css");
+    sw.fetched.length = 0;
+    sw.held.on = true;
+    const { result, behind } = await sw.load("/chime/", cache);
+    expect(result.body).toContain(cache === "default" ? "index-abc.js" : "index-def.js");
+    expect(sw.fetched).toEqual(first);
+    // The page's own request for its script, meanwhile, is not repeated.
+    await sw.get("/chime/assets/index-def.js", { destination: "script" });
+    for (const release of sw.held.release) release();
+    await behind;
+    expect(sw.fetched.filter((url) => url.endsWith("index-def.js"))).toHaveLength(1);
+    expect(sw.stores.get(CACHE)!.get(`${ORIGIN}/chime/`).body).toContain("index-def.js");
+  });
+
+  test("a device with no room left still gets the app's files", async () => {
+    const sw = browser(appShellWorker(), SITE);
+    await sw.dispatch("activate");
+    sw.full.on = true;
+    expect((await sw.get("/chime/assets/index-abc.js", { destination: "script" })).body).toBe("js");
   });
 
   test("a page that names a file the server does not have is not kept: launches stay on the whole copy", async () => {
