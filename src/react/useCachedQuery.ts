@@ -2,7 +2,7 @@ import { useQuery } from "convex/react";
 import { getFunctionName, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
 import type { Value } from "convex/values";
 import { useEffect, useMemo } from "react";
-import { lastSeenKey, readLastSeen, writeLastSeen } from "./lastSeen";
+import { keepLastSeen, lastSeenKey, readLastSeen } from "./lastSeen";
 import { useGrove } from "./provider";
 import { readTokenClaims } from "./session";
 
@@ -63,7 +63,7 @@ export function useCachedQuery<Query extends FunctionReference<"query">>(
     // In a tutorial the answers on screen are practice data, some of it
     // made up in the browser: never what the next real visit should open on.
     if (key === null || live === undefined || app.sandbox?.active) return;
-    writeLastSeen(key, live as Value);
+    keepLastSeen(key, live as Value);
   }, [key, live, app]);
 
   // Not `live ?? seen`: a live null is an answer ("there is none now"), and

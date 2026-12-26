@@ -40,7 +40,45 @@ function removeWhere(store: Storage, drop: (key: string) => boolean) {
   }
 }
 
+// Answers waiting to be written. Turning one into text and storing it holds
+// the page up, on a phone by tens of milliseconds for a long list, and a
+// list others are editing gets a new answer every second or so. Only the
+// last one matters, for the next visit, so they are written a few seconds
+// later, latest only, or when the page leaves the screen.
+const waiting = new Map<string, Value>();
+export const LAST_SEEN_WRITE_MS = 5_000;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let listening = false;
+// Keys whose answer was too large: not worked out again on this page.
+const tooLarge = new Set<string>();
+
+export function keepLastSeen(key: string, value: Value): void {
+  if (tooLarge.has(key)) return;
+  waiting.set(key, value);
+  timer ??= setTimeout(writeWaiting, LAST_SEEN_WRITE_MS);
+  if (!listening) {
+    listening = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") writeWaiting();
+    });
+  }
+}
+
+function writeWaiting(): void {
+  const answers = [...waiting];
+  dropWaitingLastSeen();
+  for (const [key, value] of answers) writeLastSeen(key, value);
+}
+
+/** For a session that has ended: its answers must not be written after it. */
+export function dropWaitingLastSeen(): void {
+  clearTimeout(timer);
+  timer = undefined;
+  waiting.clear();
+}
+
 export function readLastSeen(key: string): Value | undefined {
+  if (waiting.has(key)) return waiting.get(key);
   try {
     const raw = storage()?.getItem(key);
     if (raw === null || raw === undefined) return undefined;
@@ -62,6 +100,7 @@ export function writeLastSeen(key: string, value: Value): void {
     removeWhere(store, (other) => other.startsWith(app) && !other.startsWith(mine));
     const text = JSON.stringify(convexToJson(value));
     if (text.length > LAST_SEEN_MAX_CHARS) {
+      tooLarge.add(key);
       store.removeItem(key);
       return;
     }
@@ -74,6 +113,8 @@ export function writeLastSeen(key: string, value: Value): void {
 // Every app's answers, on sign-out: the next person at this device starts
 // with nothing of the last one's.
 export function clearLastSeen(): void {
+  dropWaitingLastSeen();
+  tooLarge.clear();
   const store = storage();
   if (store === null) return;
   try {
