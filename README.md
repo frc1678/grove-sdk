@@ -628,7 +628,9 @@ corrected within a moment and cannot be acted on wrongly; not as a general
 replacement for `useQuery`. One answer is kept per query, not per set of
 arguments, so it does not suit a query whose arguments pick a document.
 Answers are stored per app, build and person, dropped on sign-out, never
-written in tutorial mode, and skipped when larger than about 200 KB. Add
+written in tutorial mode, and skipped when larger than about 200 KB. A change
+still being saved (an optimistic update) is not stored until the server has
+accepted it, so a visit never opens on something that was lost. Add
 `<RequireSignedIn when="stored">` to draw them while an expired token is
 still being replaced.
 

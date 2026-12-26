@@ -103,6 +103,18 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
 - "Has something been typed" is tracked from `input` events, not from field
   values: a form that opens filled in would block every reload.
 
+## Answers kept on the device (`src/react/useCachedQuery.ts`, `src/sandbox/unsaved.ts`)
+
+- `useQuery` hands back optimistic updates as if they were answers. Anything
+  that stores or remembers a live answer must ask `app.unsaved.has(name)`
+  first, or a change that never reached the server comes back looking saved.
+- `connectionState().hasInflightRequests` is the wrong test for that: it is
+  true for every action and unrelated mutation too, so a busy page would
+  never store anything.
+- A change the server accepted often gives the very same answer again.
+  Waiting for a new answer to store it means it is never stored; look again
+  when the mutation settles.
+
 ## Open follow-up (as of 2026-12-01)
 
 A stuck loading spinner (for example after a stale refresh token) has no
