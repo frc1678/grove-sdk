@@ -125,14 +125,16 @@ export function rosterEntryFromDto(dto: RosterDto): RosterEntry {
 
 // Keep only lead roles this SDK knows (LEAD_ROLES), once each and in order,
 // and drop the field when none are left. A role a newer Grove adds is
-// skipped rather than failing the sync.
+// skipped rather than failing the sync. The field keeps its place among the
+// keys: applyRosterSnapshot compares rows as JSON, so moving it would make
+// every row with lead roles look changed on every sync.
 function withValidLeadRoles(entry: RosterEntry): RosterEntry {
   if (entry.leadRoles === undefined) return entry;
   const { leadRoles, ...rest } = entry;
   const valid = Array.isArray(leadRoles)
     ? normalizeLeadRoles(leadRoles.filter((key) => typeof key === "string"))
     : [];
-  return valid.length > 0 ? { ...rest, leadRoles: valid } : rest;
+  return valid.length > 0 ? { ...entry, leadRoles: valid } : rest;
 }
 
 // ——— Talking to the Grove (actions only: this does network I/O) ———

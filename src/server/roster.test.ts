@@ -91,6 +91,20 @@ describe("roster mirror", () => {
     });
   });
 
+  // Convex hands a function its arguments and its documents with their keys in
+  // alphabetical order; convex-test keeps them as written, so both are sorted
+  // here by hand.
+  test("applyRosterSnapshot writes nothing when a person with lead roles is unchanged", async () => {
+    const t = convexTest(schema, modules);
+    const sorted = <T extends object>(value: T): T =>
+      Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) as T;
+    const [entry] = snapshot([{ leadRoles: ["captain"] }]).entries.map(sorted);
+    await t.run((ctx) => ctx.db.insert("groveRoster", sorted({ ...entry, syncedAt: 1 })));
+    expect(
+      await t.run((ctx) => applyRosterSnapshot(ctx, { ...snapshot([]), entries: [entry] })),
+    ).toEqual({ added: 0, updated: 0, removed: 0 });
+  });
+
   test("rosterEntryForUser resolves by claim, then user id, then email or alt email", async () => {
     const t = convexTest(schema, modules);
     await t.run((ctx) =>

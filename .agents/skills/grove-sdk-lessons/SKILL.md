@@ -87,6 +87,24 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
   own copy handler, so the copied text is the grid's, not the browser
   selection's.
 
+## Getting back online (`src/react/reconnect.ts`)
+
+- Convex tries again at once only on the browser's `online` event, and only
+  while it is waiting between tries. Its listener is undocumented;
+  `reconnect.test.tsx` fails if an upgrade drops it.
+- `online` is a page-wide event. Before firing it from anywhere else, check
+  what the apps do with it: a listener should look at `navigator.onLine`.
+- A socket that hangs while connecting is worse than one refused. Convex
+  gives up on it after a minute without closing it, and Chrome queues later
+  sockets to that address behind it. Close it.
+- Nothing tells a hung socket from a slow one, and any repeated limit on
+  connecting cuts off a link slower than the limit for good. So tries are cut
+  short only when someone comes back to the page, and twice per outage.
+  Closing them after 20 and 40 s unprompted made slow links 2 to 4 times
+  slower to connect.
+- In a test, a client whose socket never opened does not finish `close()`
+  until that socket closes.
+
 ## Files loaded later (`src/react/loadChunk.ts`, `groveLazy.tsx`)
 
 - Static hosting answers a missing file with `index.html` and a 200, so a
@@ -102,6 +120,18 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
   the one that does not.
 - "Has something been typed" is tracked from `input` events, not from field
   values: a form that opens filled in would block every reload.
+
+## Answers kept on the device (`src/react/useCachedQuery.ts`, `src/sandbox/unsaved.ts`)
+
+- `useQuery` hands back optimistic updates as if they were answers. Anything
+  that stores or remembers a live answer must ask `app.unsaved.has(name)`
+  first, or a change that never reached the server comes back looking saved.
+- `connectionState().hasInflightRequests` is the wrong test for that: it is
+  true for every action and unrelated mutation too, so a busy page would
+  never store anything.
+- A change the server accepted often gives the very same answer again.
+  Waiting for a new answer to store it means it is never stored; look again
+  when the mutation settles.
 
 ## Open follow-up (as of 2026-12-01)
 
