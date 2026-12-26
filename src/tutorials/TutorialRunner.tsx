@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TutorialRole } from "../build/tutorialCatalog";
 import { functionName, PRACTICE_PREFIX, type Sandbox } from "../sandbox";
+import { appSaysUnsaved } from "../react/unloadPrompt";
 import { leaveUnmounted, pageAnswers, pageIsKept, pause, reloadPage, Typed, untilSaved } from "./leave";
 import {
   findTarget,
@@ -156,6 +157,16 @@ export function TutorialRunner({
     setTypedLeft(runRef.current === null && typed.left());
     setListOpen(true);
   }, [typed]);
+  useEffect(() => {
+    if (!listOpen || runRef.current !== null) return;
+    let closed = false;
+    void appSaysUnsaved().then((unsaved) => {
+      if (unsaved && !closed) setTypedLeft(true);
+    });
+    return () => {
+      closed = true;
+    };
+  }, [listOpen]);
   const hasTutorials = offered.length > 0;
   const badge = completed === undefined ? undefined : `${doneCount}/${offered.length}`;
   useEffect(() => {
