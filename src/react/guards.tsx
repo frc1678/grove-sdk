@@ -4,6 +4,7 @@ import { groveApi, type Me } from "./api";
 import { DevSignIn } from "./DevSignIn";
 import { useGrove, useGroveQuery } from "./provider";
 import { meFromToken, readTokenClaims, tokenIsUsable } from "./session";
+import { leaveQuietly } from "./unloadPrompt";
 
 // The signed-in Grove account (users.me), or null when signed out. Until
 // users.me has loaded, a page that mounted on a stored session (see
@@ -94,7 +95,7 @@ export function RequireSignedIn({
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated && !isDev) {
-      window.location.replace(groveSignInUrl(signInPath));
+      leaveQuietly(() => window.location.replace(groveSignInUrl(signInPath)));
     }
   }, [isLoading, isAuthenticated, isDev, signInPath]);
 

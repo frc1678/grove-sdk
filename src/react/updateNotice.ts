@@ -4,7 +4,8 @@ import { toast } from "sonner";
 // Tells an open tab that a newer build of the app is out, with a Reload
 // button. A tab left open across a deploy keeps its old code against the
 // new backend, and anything renamed since fails with a bare "Server Error".
-// It never reloads by itself: someone may be halfway through typing.
+// It never reloads by itself: someone may be halfway through typing. The
+// button asks first where an editor has unsaved changes (useUnsavedWarning).
 //
 // Each build's entry script has a content hash in its name, so the page the
 // server hands out now names a different script exactly when there is

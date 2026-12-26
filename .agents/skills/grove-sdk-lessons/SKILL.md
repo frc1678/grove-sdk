@@ -96,6 +96,23 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
   own copy handler, so the copied text is the grid's, not the browser
   selection's.
 
+## "Leave site?" (`src/react/unloadPrompt.ts`)
+
+- @convex-dev/auth asks it during every token refresh, with no option to stop
+  it. Its listener cannot be told from an app's, so all of them are stopped
+  and an app speaks through `useUnsavedWarning`. Do not swap
+  `window.addEventListener` to pick the library's out: that would sit inside
+  sign-in.
+- Chrome runs window's listeners in the order they were added, capture or
+  not, so ours is added as the module loads.
+- Any new code here that leaves the page by itself goes through
+  `leaveQuietly`. Its mark is good for one leave: the next `beforeunload`
+  uses it up, and a leave that never begins loses it after two seconds. A mark
+  that stayed would hide a real warning.
+- Asking an app's own listener with a made-up event asks the library's too,
+  so during a token refresh every page looked unsaved. `appSaysUnsaved`
+  waits the refresh out.
+
 ## Open follow-up (as of 2026-12-01)
 
 A stuck loading spinner (for example after a stale refresh token) has no
