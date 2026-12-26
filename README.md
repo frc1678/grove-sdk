@@ -615,6 +615,39 @@ written in tutorial mode, and skipped when larger than about 200 KB. Add
 `<RequireSignedIn when="stored">` to draw them while an expired token is
 still being replaced.
 
+## Pages in files of their own
+
+An app that imports every page up front makes everyone download all of them
+to see the first. `groveLazy` puts one in a file that is fetched when it is
+opened:
+
+```tsx
+import { groveLazy } from "@frc1678/grove-sdk/react";
+
+const Metrics = groveLazy(async () => (await import("@/routes/metrics")).Metrics);
+
+{ path: "metrics", Component: Metrics }
+```
+
+Use it instead of `React.lazy` and React Router's `lazy`. Those keep a failed
+import for good, and files do fail to come: a deploy removes the old build's
+files while people still have it open, and phones drop their connection.
+`groveLazy` needs no `Suspense`, and:
+
+- asks again a few times, without a word;
+- if the server has a newer build, or answers and the file still will not
+  load, reloads the page once. If that did not help, it says so, with Retry
+  and Reload (`ChunkError`);
+- never reloads away text someone has typed: they are asked instead;
+- while offline, says so and opens the page by itself afterwards. It never
+  reloads into nothing.
+
+Mark a screen nobody stands at (a TV, a kiosk) with `{ unattended: true }`. It
+then never gives up: it reloads about once a minute, once the server answers.
+`fallback` replaces "Loading…", and `Metrics.preload()` starts the download
+early. For code that is not a component, `loadChunk(() => import("./export"))`
+does the same and rejects with a `ChunkLoadError` when it is out of options.
+
 ## The home-screen icon
 
 Adding an app to a phone's home screen takes the icon from a PNG

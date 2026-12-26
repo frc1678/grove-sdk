@@ -35,12 +35,23 @@ export function entryScript(html: string, base: string): string | null {
   return null;
 }
 
+/** The entry script this tab runs; null in dev and on a page that is not a built app. */
+export function runningEntry(): string | null {
+  return entryScript(document.documentElement.outerHTML, import.meta.env.BASE_URL);
+}
+
+/** The entry script the server hands out now. Null when it answers with something else; throws when it does not answer. */
+export async function servedEntry(): Promise<string | null> {
+  const response = await fetch(import.meta.env.BASE_URL, { cache: "no-store" });
+  if (!response.ok) throw new Error(`The app's page answered ${response.status}`);
+  return entryScript(await response.text(), import.meta.env.BASE_URL);
+}
+
 /** GroveShell calls this; an app that draws its own header can call it itself. */
 export function useUpdateNotice(appName: string, enabled = true): void {
   useEffect(() => {
     if (!enabled) return;
-    const base = import.meta.env.BASE_URL;
-    const running = entryScript(document.documentElement.outerHTML, base);
+    const running = runningEntry();
     if (running === null) return;
 
     let stopped = false;
@@ -52,9 +63,7 @@ export function useUpdateNotice(appName: string, enabled = true): void {
       askedAt = Date.now();
       let current: string | null;
       try {
-        const response = await fetch(base, { cache: "no-store" });
-        if (!response.ok) return;
-        current = entryScript(await response.text(), base);
+        current = await servedEntry();
       } catch {
         return; // Offline: ask again next time.
       }
