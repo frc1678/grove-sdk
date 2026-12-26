@@ -19,7 +19,7 @@ const tutorials: Tutorial[] = defineTutorials(catalog, {
   add: {
     effects: [{ name: "tasks:create", run: () => "practice-task-1" }],
     steps: [
-      { title: "Open the form", body: "Press New.", route: "/tasks", until: { click: "[data-tour=new]" } },
+      { title: "Open the form", body: "Press New.", route: "/tasks", target: "[data-tour=new]", until: { click: "[data-tour=new]" } },
       { title: "Save it", body: "Press Save.", until: { did: "tasks:create" } },
       { title: "That's it", body: "It is in the list." },
     ],
@@ -145,6 +145,32 @@ describe("TutorialRunner", () => {
     expect(document.documentElement.classList.contains("grove-tutorial-mode")).toBe(true);
   });
 
+  // On a phone the card covers the bottom, or the top when what it points at
+  // is at the bottom. The cell grid's message goes to the other end.
+  test("knows when a phone's card is at the top", () => {
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(375);
+    const target = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    const at = (top: number) => target.mockReturnValue(new DOMRect(10, top, 100, 40));
+    const cardOnTop = () => document.documentElement.classList.contains("grove-tutorial-card-top");
+    at(60);
+    const view = mount(new Sandbox());
+    act(() => opener?.());
+    fireEvent.click(button("Start"));
+    fireEvent.click(button("Start"));
+    tick(700);
+    expect(cardOnTop()).toBe(false);
+    at(window.innerHeight - 60);
+    fireEvent(window, new Event("resize"));
+    expect(cardOnTop()).toBe(true);
+    fireEvent.click(button("Hide"));
+    expect(cardOnTop()).toBe(false);
+    fireEvent.click(button("Show the step"));
+    expect(cardOnTop()).toBe(true);
+    view.unmount();
+    expect(cardOnTop()).toBe(false);
+    vi.restoreAllMocks();
+  });
+
   test("says so when a write was skipped, and exits from the strip", async () => {
     const sandbox = new Sandbox();
     mount(sandbox);
@@ -152,7 +178,8 @@ describe("TutorialRunner", () => {
     fireEvent.click(button("Start"));
     fireEvent.pointerDown(document.body);
     act(() => void sandbox.write("mutation", "settings:wipe", {}));
-    expect(screen.getByText(/so it was skipped/)).toBeTruthy();
+    // Outside the part of the card that scrolls: a long step hid it.
+    expect(screen.getByText(/so it was skipped/).closest(".overflow-y-auto")).toBeNull();
     fireEvent.click(button("Exit tutorial"));
     await pass(10);
     expect(reload).toHaveBeenCalledTimes(1);
