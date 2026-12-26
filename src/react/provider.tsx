@@ -26,6 +26,7 @@ import { GroveUsage } from "../usage/GroveUsage";
 import { SandboxConvexClient } from "../sandbox/client";
 import { groveApi, type Me } from "./api";
 import { clearLastSeen, dropWaitingLastSeen } from "./lastSeen";
+import { reconnectOnReturn, trackSockets } from "./reconnect";
 import { tokenIsUsable } from "./session";
 import { suppressUnloadPrompts } from "./unloadPrompt";
 
@@ -168,13 +169,14 @@ export function GroveProvider({
   children,
 }: GroveProviderProps) {
   useEffect(registerAppShell, []);
-  const clients = useMemo(
-    () => ({
-      grove: new ConvexReactClient(groveUrl, CLIENT_OPTIONS),
-      app: new SandboxConvexClient(appUrl, CLIENT_OPTIONS),
-    }),
-    [groveUrl, appUrl],
-  );
+  const clients = useMemo(() => {
+    const groveSockets = trackSockets();
+    const appSockets = trackSockets();
+    const grove = new ConvexReactClient(groveUrl, { ...CLIENT_OPTIONS, webSocketConstructor: groveSockets.webSocketConstructor });
+    const app = new SandboxConvexClient(appUrl, { ...CLIENT_OPTIONS, webSocketConstructor: appSockets.webSocketConstructor });
+    return { grove, app, connections: [{ client: grove, takeHung: groveSockets.takeHung }, { client: app, takeHung: appSockets.takeHung }] };
+  }, [groveUrl, appUrl]);
+  useEffect(() => reconnectOnReturn(clients.connections), [clients]);
   return (
     <ConvexAuthProvider client={clients.grove}>
       <GroveAuthCapture
