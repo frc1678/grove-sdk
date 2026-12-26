@@ -15,7 +15,7 @@ import {
 // The first-run tutorial every Grove app shows, and the "What's new" note
 // that replaces it for everyone who has seen it before. The mechanism is
 // shared; the slides and the changelog are the app's. Put it inside
-// GroveShell and the header grows a help button that reopens the tutorial:
+// GroveShell and its menu gains an item that reopens the tutorial:
 //
 //   <GroveShell nav={nav}>
 //     <Outlet />
@@ -43,7 +43,7 @@ export type GroveTutorialProps = {
   // The app's thin wrappers over the SDK's tutorial helpers.
   seenVersion: FunctionReference<"query", "public", Record<string, never>, number | null>;
   markSeen: FunctionReference<"mutation", "public", { version: number }, null>;
-  // Header of the dialog and the tooltip on the header button.
+  // The line above the slide's heading.
   title?: string;
   // The guided tour (GroveTour): steps that walk through the app itself.
   // Given, it replaces the slides — on a first visit and from the menu's
@@ -180,8 +180,8 @@ export function GroveTutorial({
   const hasChangelog = changelog.length > 0;
   useEffect(() => {
     if (!hasChangelog) return;
-    slot.registerChangelog?.(showHistory);
-    return () => slot.registerChangelog?.(null);
+    slot.registerChangelog(showHistory);
+    return () => slot.registerChangelog(null);
   }, [slot, showHistory, hasChangelog]);
 
   // showModal() is what makes this a real dialog rather than a div on top
@@ -195,10 +195,7 @@ export function GroveTutorial({
     if (!open && dialog.open) dialog.close();
   }, [open]);
 
-  // Every exit lands here — Done, Skip, the close button, and Escape, which
-  // closes the dialog natively without going through React. Recording from
-  // the close event rather than from each button is what makes skipping
-  // count as seen.
+  // Escape closes the dialog natively, around React; record that too.
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog === null) return;

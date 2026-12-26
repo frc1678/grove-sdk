@@ -3,9 +3,9 @@ import {
   type GenericDatabaseReader,
   type GenericDatabaseWriter,
 } from "convex/server";
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { requireEnv } from "./env";
-import type { GroveUser, RosterRole } from "./identity";
+import type { GroveUser } from "./identity";
 import { seasonYearForDate } from "./season";
 import { normalizeLeadRoles } from "./subteams";
 
@@ -56,27 +56,7 @@ export const groveRosterTable = defineTable({
   .index("userId", ["userId"])
   .index("email", ["email"]);
 
-export type RosterEntry = {
-  entryId: string;
-  name: string;
-  email: string;
-  altEmails: string[];
-  role: RosterRole;
-  year: number;
-  userId?: string;
-  github?: string;
-  onshape?: string;
-  slackId?: string;
-  slackHandle?: string;
-  subteam?: string;
-  additionalGroups: string[];
-  proposedDeletion: boolean;
-  accountStatus?: "active" | "pending" | "archived";
-  picture?: string;
-  firstSeason?: true;
-  // LEAD_ROLES keys (see LeadRoleKey); absent when the person holds none.
-  leadRoles?: string[];
-};
+export type RosterEntry = Infer<typeof rosterEntryValidator>;
 
 export type RosterSnapshot = {
   year: number;
@@ -110,6 +90,7 @@ export const rosterEntryValidator = v.object({
   ),
   picture: v.optional(v.string()),
   firstSeason: v.optional(v.literal(true)),
+  // LEAD_ROLES keys (see LeadRoleKey); absent when the person holds none.
   leadRoles: v.optional(v.array(v.string())),
 });
 
@@ -122,38 +103,17 @@ export const rosterSnapshotValidator = v.object({
 // Exactly the columns of groveRosterTable. The Grove may add roster fields
 // at any time; applyRosterSnapshot writes rows as-is, so an unknown field
 // would fail every insert. Keep only these.
-const ROSTER_FIELDS = [
-  "name",
-  "email",
-  "altEmails",
-  "role",
-  "year",
-  "userId",
-  "github",
-  "onshape",
-  "slackId",
-  "slackHandle",
-  "subteam",
-  "additionalGroups",
-  "proposedDeletion",
-  "accountStatus",
-  "picture",
-  "firstSeason",
-  "leadRoles",
-] as const satisfies readonly (keyof RosterEntry)[];
+const ROSTER_FIELDS = Object.keys(rosterEntryValidator.fields).filter(
+  (field) => field !== "entryId",
+) as Exclude<keyof RosterEntry, "entryId">[];
 
 // Roster fields the Grove sends only on request. Opt-in per app, not on by
 // default with the SDK: an app whose applySnapshot still lists its fields by
 // hand would reject a snapshot carrying one, and apps bump the SDK for
 // unrelated reasons. Ask for it in the same change that moves the app to
 // rosterSnapshotValidator.
-export type OptionalRosterField = "picture" | "firstSeason" | "leadRoles";
-
-const OPTIONAL_ROSTER_FIELDS = [
-  "picture",
-  "firstSeason",
-  "leadRoles",
-] as const satisfies readonly OptionalRosterField[];
+const OPTIONAL_ROSTER_FIELDS = ["picture", "firstSeason", "leadRoles"] as const;
+export type OptionalRosterField = (typeof OPTIONAL_ROSTER_FIELDS)[number];
 
 export function rosterEntryFromDto(dto: RosterDto): RosterEntry {
   const entry: Record<string, unknown> = { entryId: dto.id };
@@ -300,27 +260,22 @@ export async function rosterEntryForUser(
     if (byClaim !== null) return byClaim;
   }
   const year = seasonYearForDate();
-  const pick = (rows: MirrorRow[]) =>
-    rows.find((row) => row.year === year) ?? rows.sort((a, b) => b.year - a.year)[0] ?? null;
+  const pick = (rows: MirrorRow[]) => {
+    const row = rows.find((r) => r.year === year) ?? rows.sort((a, b) => b.year - a.year)[0];
+    return row === undefined ? null : stripRow(row);
+  };
   const linked: MirrorRow[] = await table(ctx.db)
     .withIndex("userId", (q: any) => q.eq("userId", user.userId))
     .collect();
-  if (linked.length > 0) {
-    const row = pick(linked);
-    return row === null ? null : stripRow(row);
-  }
+  if (linked.length > 0) return pick(linked);
   const email = user.email?.toLowerCase();
   if (email === undefined) return null;
   const byEmail: MirrorRow[] = await table(ctx.db)
     .withIndex("email", (q: any) => q.eq("email", email))
     .collect();
-  if (byEmail.length > 0) {
-    const row = pick(byEmail);
-    return row === null ? null : stripRow(row);
-  }
+  if (byEmail.length > 0) return pick(byEmail);
   const all: MirrorRow[] = await table(ctx.db).collect();
-  const row = pick(all.filter((candidate) => candidate.altEmails.includes(email)));
-  return row === null ? null : stripRow(row);
+  return pick(all.filter((candidate) => candidate.altEmails.includes(email)));
 }
 
 // Upsert a snapshot for its season and drop mirror rows the Grove no longer

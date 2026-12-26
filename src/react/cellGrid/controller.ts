@@ -314,7 +314,6 @@ export class CellGridController<Row> implements GridActions {
       clip: clipRect(this.el),
       touch: this.pointer === "touch",
       count: range ? cellCount(range) : 0,
-      editing: false,
     });
   }
 

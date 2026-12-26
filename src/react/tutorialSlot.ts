@@ -8,21 +8,20 @@ import { createContext, useContext } from "react";
 //
 // The changelog registers the same way, separately: an app can have a
 // changelog and no slides, or slides and an empty changelog, and the menu
-// shows exactly what exists. Optional so a slot built before it existed
-// still type-checks.
+// shows exactly what exists.
 export type TutorialSlot = {
   // `label` names the menu item ("Take the tour"); omitted, the shell says
   // "How <app> works".
   register: (open: (() => void) | null, label?: string) => void;
-  registerChangelog?: (open: (() => void) | null) => void;
+  registerChangelog: (open: (() => void) | null) => void;
   // The hands-on tutorials (../tutorials): opens the list. `badge` is how
   // many this person has done, "2/5", shown beside the menu item.
-  registerTutorials?: (open: (() => void) | null, badge?: string) => void;
+  registerTutorials: (open: (() => void) | null, badge?: string) => void;
 };
 
 // A tutorial rendered outside a GroveShell still works; it just has no
 // header to put a button in.
-const NO_SLOT: TutorialSlot = { register: () => {}, registerChangelog: () => {} };
+const NO_SLOT: TutorialSlot = { register: () => {}, registerChangelog: () => {}, registerTutorials: () => {} };
 
 export const TutorialSlotContext = createContext<TutorialSlot>(NO_SLOT);
 

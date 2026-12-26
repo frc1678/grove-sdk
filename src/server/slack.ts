@@ -3,16 +3,10 @@
 // every app on the deployment, and groveSlack() makes each app's posts come
 // from that app rather than from the shared bot.
 
-import { optionalEnv } from "./env";
+import { optionalEnv, requireEnv } from "./env";
 
 export function slackToken(): string {
-  const token = process.env.SLACK_BOT_TOKEN;
-  if (token === undefined || token === "") {
-    throw new Error(
-      "SLACK_BOT_TOKEN is not set (bunx convex env set SLACK_BOT_TOKEN=…)",
-    );
-  }
-  return token;
+  return requireEnv("SLACK_BOT_TOKEN");
 }
 
 // What slackApi throws when Slack answers `ok: false`. The message is the
