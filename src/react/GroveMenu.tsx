@@ -27,6 +27,9 @@ export function useCloseMenu(): () => void {
   return useContext(CloseContext);
 }
 
+// The least space, in pixels, between a menu and the side of the screen.
+const EDGE = 8;
+
 // Keeps a <dialog>'s modal state and React's in step.
 export function useModalDialog() {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -87,15 +90,24 @@ export function GroveMenu({
   const [place, setPlace] = useState<{ top: number; left?: number; right?: number }>({ top: 0 });
 
   const show = () => {
-    const rect = buttonRef.current?.getBoundingClientRect();
-    if (rect !== undefined) {
+    const button = buttonRef.current;
+    const dialog = dialogRef.current;
+    if (button !== null && dialog !== null) {
+      const rect = button.getBoundingClientRect();
+      // Opened here, not after the next render, so the panel has a width to
+      // place it by before anything is painted.
+      if (!dialog.open) dialog.showModal();
+      // clientWidth, not innerWidth: `right` is measured from the viewport's
+      // edge without the scrollbar.
+      const screen = document.documentElement.clientWidth;
+      // The nearest to the button's edge that keeps both of the panel's sides
+      // on the screen: a phone's toolbar has buttons a panel's width from
+      // neither side.
+      const onScreen = (edge: number) =>
+        Math.round(Math.max(EDGE, Math.min(edge, screen - EDGE - dialog.offsetWidth)));
       const top = Math.round(rect.bottom + 6);
       setPlace(
-        align === "end"
-          ? // clientWidth, not innerWidth: `right` is measured from the
-            // viewport's edge without the scrollbar.
-            { top, right: Math.max(8, Math.round(document.documentElement.clientWidth - rect.right)) }
-          : { top, left: Math.max(8, Math.round(rect.left)) },
+        align === "end" ? { top, right: onScreen(screen - rect.right) } : { top, left: onScreen(rect.left) },
       );
     }
     setOpen(true);
