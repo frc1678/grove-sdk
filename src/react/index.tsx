@@ -131,6 +131,7 @@ export {
   type TutorialProgress,
 } from "./api";
 export { suppressUnloadPrompts, useUnsavedWarning } from "./unloadPrompt";
+export { startSendingFile, whileSendingFile } from "../tutorials/sendingFile";
 // "Chime was updated. Reload". GroveShell already does this; for a page
 // that draws its own header.
 export { useUpdateNotice } from "./updateNotice";

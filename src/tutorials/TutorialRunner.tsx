@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { TutorialRole } from "../build/tutorialCatalog";
 import { functionName, PRACTICE_PREFIX, type Sandbox } from "../sandbox";
 import { appSaysUnsaved } from "../react/unloadPrompt";
 import { leaveUnmounted, pageAnswers, pageIsKept, pause, reloadPage, Typed, untilSaved } from "./leave";
+import { isSendingFile, onSendingFile, practisesIn } from "./sendingFile";
 import {
   findTarget,
   routePath,
@@ -187,8 +188,15 @@ export function TutorialRunner({
 
   // ——— Starting and leaving ———
 
+  const sendingFile = useSyncExternalStore(onSendingFile, isSendingFile, () => false);
+  // Every way in comes through here: the list, a link, the next tutorial.
   const start = useCallback(
     (tutorial: Tutorial) => {
+      if (isSendingFile()) {
+        // The list says what it waits for, and can start it afterwards.
+        setListOpen(true);
+        return;
+      }
       setListOpen(false);
       setTicked(false);
       setNotice(false);
@@ -216,6 +224,7 @@ export function TutorialRunner({
     window.clearTimeout(closing.current);
     // Straight from one tutorial into the next.
     sandbox.exit();
+    practisesIn(sandbox);
     sandbox.enter({
       effects: runningTutorial.effects,
       allow: runningTutorial.allow,
@@ -923,6 +932,11 @@ export function TutorialRunner({
                 tutorial ends, and anything not saved is lost.
               </p>
             )}
+            {sendingFile && (
+              <p role="status" className="mt-2 rounded-lg border px-3 py-2 text-sm leading-relaxed">
+                <strong>Wait for your upload to finish.</strong> Then you can start a tutorial.
+              </p>
+            )}
             <ul className="mt-3 grid gap-2">
               {offered.map((tutorial) => {
                 const done = completed?.has(tutorial.id) === true;
@@ -948,10 +962,11 @@ export function TutorialRunner({
                     <button
                       type="button"
                       onClick={() => start(tutorial)}
+                      disabled={sendingFile}
                       className={
                         done
-                          ? "shrink-0 rounded-md border px-3 py-1.5 text-sm hover:bg-accent"
-                          : "shrink-0 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
+                          ? "shrink-0 rounded-md border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-40"
+                          : "shrink-0 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
                       }
                     >
                       {done ? "Again" : "Start"}
