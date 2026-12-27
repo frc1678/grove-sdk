@@ -14,6 +14,10 @@ export const LEAVE_MS = 6000;
 // it is on its way. Longer, and the page is not leaving after all.
 export const GONE_MS = 15_000;
 
+// How long a page nobody can use stays up so that the app's own "not saved"
+// can be read: as long as sonner shows one.
+export const REFUSED_MS = 4000;
+
 export const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 // No "Leave site?" at the end of a tutorial: all that is on the page is
@@ -65,6 +69,9 @@ export async function untilSaved(busy: () => boolean): Promise<boolean> {
 export async function leaveUnmounted(sandbox: Sandbox, reload: () => void): Promise<void> {
   document.body.inert = true;
   await untilSaved(() => sandbox.saving());
+  // There is no card to say it on, and nobody can use this page.
+  if (sandbox.refused) await pause(REFUSED_MS);
+  sandbox.refused = false;
   if ((await pageAnswers()) || (await pageIsKept())) {
     reload();
     await pause(GONE_MS);

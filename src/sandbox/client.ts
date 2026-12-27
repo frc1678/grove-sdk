@@ -122,10 +122,23 @@ export class SandboxConvexClient extends ConvexReactClient {
   ): Promise<Awaited<Mutation["_returnType"]>> {
     const practised = this.practise("mutation", mutation, argsAndOptions[0]);
     if (practised !== null) return practised as Promise<Awaited<Mutation["_returnType"]>>;
-    return (super.mutation as (...all: unknown[]) => Promise<Awaited<Mutation["_returnType"]>>)(
+    const sent = (super.mutation as (...all: unknown[]) => Promise<Awaited<Mutation["_returnType"]>>)(
       mutation,
       ...argsAndOptions,
     );
+    return this.noteRefusal(getFunctionName(mutation), sent);
+  }
+
+  // Handed on through this one promise, never listened to on the side: a
+  // second branch would mark the first as handled, and a refused save the app
+  // ignores would no longer reach Sentry or a problem report, which listen for
+  // unhandled rejections (../report/errorBuffer.ts).
+  private noteRefusal<T>(name: string, sent: Promise<T>): Promise<T> {
+    if (!this.sandbox.isRealChange(name)) return sent;
+    return sent.catch((error: unknown) => {
+      if (this.sandbox.active) this.sandbox.refused = true;
+      throw error;
+    });
   }
 
   override action<Action extends FunctionReference<"action">>(

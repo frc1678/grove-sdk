@@ -128,8 +128,11 @@ export function TutorialRunner({
   const elementRef = useRef<HTMLElement | null>(null);
   const lastGesture = useRef(0);
   // stuck: asked to leave, but the page cannot be loaded again yet. kept: the
-  // device has the page, so it can be left all the same.
-  const [leaving, setLeaving] = useState<"no" | "going" | "stuck" | "kept">("no");
+  // device has the page, so it can be left all the same. refused: a real
+  // change was not saved. A new page would take the app's message with it, so
+  // the card says so, and the person says when to go.
+  const [leaving, setLeaving] = useState<"no" | "going" | "stuck" | "kept" | "refused">("no");
+  const canLeave = leaving === "no" || leaving === "refused";
   // Counts attempts to leave, so that starting another tutorial, or the
   // runner going away, calls off the one under way.
   const attempt = useRef(0);
@@ -244,6 +247,12 @@ export function TutorialRunner({
     for (;;) {
       // Points on their way, and real saves from before the tutorial.
       const saved = await untilSaved(() => !off() && (recording.current > 0 || sandbox.saving()));
+      if (!off() && sandbox.refused) {
+        sandbox.refused = false;
+        setLeaving("refused");
+        setHidden(false);
+        return;
+      }
       const answers = saved && !off() && (await pageAnswers());
       if (off()) return;
       if (answers) {
@@ -566,7 +575,7 @@ export function TutorialRunner({
   useLayoutEffect(() => {
     const height = cardRef.current?.getBoundingClientRect().height;
     if (height !== undefined && height > 0) setCardHeight(height);
-  }, [run, box, notice, ticked, hidden]);
+  }, [run, box, notice, ticked, hidden, leaving]);
 
   // ——— Drawing ———
 
@@ -627,7 +636,7 @@ export function TutorialRunner({
             <button
               type="button"
               onClick={() => void exit()}
-              disabled={leaving !== "no"}
+              disabled={!canLeave}
               className="shrink-0 rounded px-2 py-0.5 font-semibold underline-offset-2 hover:bg-black/10 hover:underline"
             >
               Exit tutorial
@@ -760,7 +769,20 @@ export function TutorialRunner({
                 )}
               </div>
 
-              {/* Below the part that scrolls, so a long step can't hide it. */}
+              {/* Below the part that scrolls, so a long step can't hide these. */}
+              {leaving === "refused" && (
+                <div role="status" className="mx-4 mb-2 shrink-0 rounded-md bg-amber-500/15 px-2 py-1.5 text-xs leading-relaxed text-foreground">
+                  <p>
+                    A change you made before the tutorial was not saved. If you still want it, make it
+                    again after you leave.
+                  </p>
+                  <p className="mt-1">
+                    <button type="button" onClick={() => void exit()} className="font-semibold underline underline-offset-2">
+                      Leave now
+                    </button>
+                  </p>
+                </div>
+              )}
               {notice && (
                 <p className="mx-4 mb-2 shrink-0 rounded-md bg-amber-500/15 px-2 py-1.5 text-xs leading-relaxed text-foreground">
                   That isn't part of this tutorial, so it was skipped. Nothing was saved.
@@ -836,7 +858,7 @@ export function TutorialRunner({
                       <button
                         type="button"
                         onClick={() => void exit()}
-                        disabled={leaving !== "no"}
+                        disabled={!canLeave}
                         className="ml-auto min-w-20 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
                       >
                         Done
@@ -848,7 +870,7 @@ export function TutorialRunner({
                   <button
                     type="button"
                     onClick={() => void exit()}
-                    disabled={leaving !== "no"}
+                    disabled={!canLeave}
                     className="ml-auto rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
                   >
                     Exit tutorial

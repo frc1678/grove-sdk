@@ -4,14 +4,16 @@ import { SandboxConvexClient, TutorialModeError } from "./client";
 
 // A socket that records what the client tries to send and never connects.
 const sent: string[] = [];
+let socket: FakeSocket;
 class FakeSocket {
   static readonly OPEN = 1;
   readyState = 0;
   onopen: (() => void) | null = null;
-  onmessage: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   constructor() {
+    socket = this;
     queueMicrotask(() => {
       this.readyState = 1;
       this.onopen?.();
@@ -32,6 +34,11 @@ function client() {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const mutations = () => sent.filter((message) => message.includes('"type":"Mutation"'));
+// The server turns down the last mutation sent.
+const refuseLast = () => {
+  const { requestId } = JSON.parse(mutations().at(-1)!) as { requestId: number };
+  socket.onmessage?.({ data: JSON.stringify({ type: "MutationResponse", requestId, success: false, result: "Refused", logLines: [] }) });
+};
 
 afterEach(() => {
   sent.length = 0;
@@ -81,6 +88,39 @@ describe("SandboxConvexClient", () => {
     await settle();
     expect(mutations()).toHaveLength(1);
     // Not awaited: close waits for the mutation, and nothing will answer it.
+    void convex.close();
+  });
+
+  test("a real change refused during a tutorial is noted, and still reaches the app", async () => {
+    const convex = client();
+    const save = convex.mutation(anyApi.tasks.create, { title: "x" });
+    await settle();
+    convex.sandbox.enter({});
+    expect(convex.sandbox.saving()).toBe(true);
+    refuseLast();
+    await expect(save).rejects.toThrow(/Refused/);
+    expect(convex.sandbox.saving()).toBe(false);
+    expect(convex.sandbox.refused).toBe(true);
+    void convex.close();
+  });
+
+  test("a refusal outside a tutorial, of practice, or of what a tutorial really sends is not noted", async () => {
+    const convex = client();
+    const save = convex.mutation(anyApi.tasks.create, { title: "x" });
+    await settle();
+    refuseLast();
+    await expect(save).rejects.toThrow(/Refused/);
+    convex.sandbox.enter({
+      allow: ["tasks:search"],
+      effects: [{ name: "tasks:create", run: (_, box) => box.refuse("Taken") }],
+    });
+    await expect(convex.mutation(anyApi.tasks.create, {})).rejects.toMatchObject({ data: "Taken" });
+    await expect(convex.mutation(anyApi.tasks.wipe, {})).rejects.toThrow(/tutorial mode/);
+    const allowed = convex.mutation(anyApi.tasks.search, {});
+    await settle();
+    refuseLast();
+    await expect(allowed).rejects.toThrow(/Refused/);
+    expect(convex.sandbox.refused).toBe(false);
     void convex.close();
   });
 

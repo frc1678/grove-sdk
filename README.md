@@ -498,8 +498,11 @@ Better still, pause the queue while `useTutorialMode()` is true.
 page is gone. What was begun in practice can outlive the tutorial (a toast's
 Undo, a table's undo and redo history, a save on a timer, a dialog still
 open), and a new page has none of it. It waits for real saves still on their
-way and for the points. With no connection the tutorial goes on, says why, and
-ends by itself later. Three things are the app's own to handle:
+way and for the points. If the server refuses one of those saves during the
+tutorial, the card says so and the page waits for "Leave now", since the new
+page would take the app's own message with it. With no connection the tutorial
+goes on, says why, and ends by itself later. Three things are the app's own to
+handle:
 
 - Something practised must not be *stored* on the device either (an outbox,
   `localStorage`): it would still be there after the new page.
