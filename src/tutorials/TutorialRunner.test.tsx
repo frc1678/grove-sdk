@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Sandbox } from "../sandbox";
+import { LONGEST_MS, resetSendingFilesForTests, startSendingFile, whileSendingFile } from "./sendingFile";
 import { TutorialRunner } from "./TutorialRunner";
 import { defineTutorials, tutorialsFor, untilMet, type Tutorial } from "./types";
 
@@ -82,6 +83,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetSendingFilesForTests();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   document.body.inert = false;
@@ -362,6 +364,158 @@ describe("TutorialRunner", () => {
     fireEvent.click(button("Finish"));
     tick(1);
     expect(screen.getByText(/You already have the 10 points/)).toBeTruthy();
+  });
+
+  describe("while a file is being sent", () => {
+    const begin = () => {
+      let done!: () => void;
+      act(() => void (done = startSendingFile()));
+      return () => act(done);
+    };
+    const waits = () => screen.queryByText("Wait for your upload to finish.") !== null;
+    const startIsOff = () => (button("Start") as HTMLButtonElement).disabled;
+
+    test("no tutorial starts from the list, and Start comes back by itself", () => {
+      const sandbox = new Sandbox();
+      mount(sandbox);
+      const done = begin();
+      act(() => opener?.());
+      expect([waits(), startIsOff()]).toEqual([true, true]);
+      fireEvent.click(button("Start"));
+      expect(sandbox.active).toBe(false);
+      done();
+      expect([waits(), startIsOff()]).toEqual([false, false]);
+      fireEvent.click(button("Start"));
+      expect(sandbox.active).toBe(true);
+    });
+
+    test("a list that is already open changes both ways", () => {
+      mount(new Sandbox());
+      act(() => opener?.());
+      expect([waits(), startIsOff()]).toEqual([false, false]);
+      const done = begin();
+      expect([waits(), startIsOff()]).toEqual([true, true]);
+      done();
+      expect([waits(), startIsOff()]).toEqual([false, false]);
+    });
+
+    test("two at once: waits for the last, and done twice counts once", () => {
+      mount(new Sandbox());
+      act(() => opener?.());
+      const first = begin();
+      const second = begin();
+      first();
+      first();
+      expect(startIsOff()).toBe(true);
+      second();
+      expect(startIsOff()).toBe(false);
+    });
+
+    test("around a promise: over when it succeeds, fails or throws at once", async () => {
+      mount(new Sandbox());
+      act(() => opener?.());
+      const ends = [
+        [() => "id", "id"],
+        [
+          () => {
+            throw new Error("refused");
+          },
+          "refused",
+        ],
+      ] as const;
+      for (const [end, expected] of ends) {
+        let go!: () => void;
+        const until = new Promise<void>((resolve) => void (go = resolve));
+        let result!: Promise<string>;
+        act(() => {
+          result = whileSendingFile(() => until.then(end)).catch((error: Error) => error.message);
+        });
+        expect(startIsOff()).toBe(true);
+        await act(async () => {
+          go();
+          expect(await result).toBe(expected);
+        });
+        expect(startIsOff()).toBe(false);
+      }
+      await act(async () => {
+        const thrown = whileSendingFile(() => {
+          throw new Error("no file");
+        });
+        await expect(thrown).rejects.toThrow("no file");
+      });
+      expect(startIsOff()).toBe(false);
+    });
+
+    test("lets go by itself in the end", () => {
+      mount(new Sandbox());
+      act(() => opener?.());
+      begin();
+      tick(LONGEST_MS - 1);
+      expect(startIsOff()).toBe(true);
+      tick(1);
+      expect(startIsOff()).toBe(false);
+    });
+
+    test("each has its own 30 minutes, also one inside another", async () => {
+      mount(new Sandbox());
+      act(() => opener?.());
+      const never = new Promise<void>(() => {});
+      act(() => void whileSendingFile(() => never));
+      tick(LONGEST_MS - 60_000);
+      const inner = begin();
+      // The outer one lets go; the inner one, a minute old, does not.
+      tick(60_000);
+      expect(startIsOff()).toBe(true);
+      tick(LONGEST_MS - 60_000 - 1);
+      expect(startIsOff()).toBe(true);
+      inner();
+      expect(startIsOff()).toBe(false);
+    });
+
+    test("a link opens the list instead", () => {
+      window.history.replaceState(null, "", "/?tutorial=add&keep=1");
+      const done = begin();
+      const sandbox = new Sandbox();
+      mount(sandbox);
+      expect([sandbox.active, waits(), startIsOff()]).toEqual([false, true, true]);
+      expect(window.location.search).toBe("?keep=1");
+      done();
+      // Start is theirs to press: they may be busy with something real by now.
+      expect([sandbox.active, startIsOff()]).toEqual([false, false]);
+      fireEvent.click(button("Start"));
+      expect(sandbox.active).toBe(true);
+    });
+
+    test("the next tutorial waits too", () => {
+      const sandbox = new Sandbox();
+      mount(sandbox, new Set(), "lead");
+      act(() => opener?.());
+      fireEvent.click(screen.getAllByRole("button", { name: "Start", hidden: true })[0]!);
+      fireEvent.click(button("Start"));
+      fireEvent.click(button("Skip this step"));
+      fireEvent.click(button("Skip this step"));
+      fireEvent.click(button("Finish"));
+      tick(1);
+      // One begun now would be practice, so make it count as one from before.
+      resetSendingFilesForTests();
+      const done = begin();
+      fireEvent.click(button("Next: Close the season"));
+      expect(screen.getByText("Tutorial complete")).toBeTruthy();
+      expect(waits()).toBe(true);
+      done();
+      fireEvent.click(button("Next: Close the season"));
+      expect(screen.queryByText("Tutorial complete")).toBeNull();
+      expect(sandbox.active).toBe(true);
+    });
+
+    test("one begun during a tutorial is practice", () => {
+      mount(new Sandbox());
+      act(() => opener?.());
+      fireEvent.click(button("Start"));
+      begin();
+      act(() => opener?.());
+      expect(waits()).toBe(false);
+    });
   });
 
   describe("leaving", () => {

@@ -520,6 +520,28 @@ handle:
   An editor changed by dragging or ticking has to say so, with
   `useUnsavedWarning`.
 
+**A file still being sent** would be cut off by the new page, and the save that
+points to it would count as practice. So say when one is on its way, and no
+tutorial starts until it is over:
+
+```ts
+await whileSendingFile(async () => {
+  const id = await upload(file);
+  await savePhoto({ id });
+});
+
+// Or, where there is no one promise to wrap:
+const done = startSendingFile();
+```
+
+Keep the save that points to the file inside, or call `done` only after it. Call
+`done` on failure and on cancel too; twice does no harm. Both are plain
+functions, for use anywhere, and any number of files can be on their way at
+once. The list of tutorials says "Wait for your upload to finish" meanwhile, and
+a `?tutorial=` link opens that list. A file begun during a tutorial is practice
+and holds nothing back. Each lets go by itself after 30 minutes, so a file still
+being sent after that can be cut off again.
+
 A client the app opens to *another* app's deployment (Parts filing a Harvest
 request, BotTok reading Retro's files) is invisible to the sandbox too. Reads
 through it are fine. A write through it must check `useTutorialMode()` and
