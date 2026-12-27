@@ -178,6 +178,10 @@ export class Sandbox {
   // Set by the client, like reader.
   saving: () => boolean = () => false;
 
+  // The server refused one of those during a tutorial, and the person may not
+  // have seen it said. Set by the client, cleared once it is on the card.
+  refused = false;
+
   constructor(options: SandboxOptions = {}) {
     this.passthrough = options.passthrough ?? (() => false);
     this.reader = options.reader ?? (() => undefined);
@@ -291,6 +295,12 @@ export class Sandbox {
       }
     }
     return value;
+  }
+
+  // Whether a write sent now is someone's own change: not made in a tutorial,
+  // and not the app's housekeeping (sign-in, usage counts).
+  isRealChange(name: string): boolean {
+    return !this.isActive && !this.passthrough(name);
   }
 
   // A mutation or action the app is about to send.

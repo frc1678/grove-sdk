@@ -127,13 +127,11 @@ export class SandboxConvexClient extends ConvexReactClient {
     if (practised !== null) return practised as Promise<Awaited<Mutation["_returnType"]>>;
     const send = super.mutation as (...all: unknown[]) => Promise<Awaited<Mutation["_returnType"]>>;
     const [args, options] = argsAndOptions;
-    if (options?.optimisticUpdate === undefined) return send.call(this, mutation, ...argsAndOptions);
+    const name = getFunctionName(mutation);
+    if (options?.optimisticUpdate === undefined) return this.noteRefusal(name, send.call(this, mutation, ...argsAndOptions));
     const { update, settled } = this.unsaved.track(options.optimisticUpdate);
-    // Handed on through this one promise, never listened to on the side: a
-    // second branch would mark the first as handled, and a refused save the
-    // app ignores would no longer reach Sentry or a problem report, which
-    // listen for unhandled rejections (../report/errorBuffer.ts).
-    return send.call(this, mutation, args, { ...options, optimisticUpdate: update }).then(
+    // One promise all the way, for the reason at noteRefusal.
+    const sent = send.call(this, mutation, args, { ...options, optimisticUpdate: update }).then(
       (value) => {
         settled();
         return value;
@@ -143,6 +141,19 @@ export class SandboxConvexClient extends ConvexReactClient {
         throw error;
       },
     );
+    return this.noteRefusal(name, sent);
+  }
+
+  // Handed on through this one promise, never listened to on the side: a
+  // second branch would mark the first as handled, and a refused save the app
+  // ignores would no longer reach Sentry or a problem report, which listen for
+  // unhandled rejections (../report/errorBuffer.ts).
+  private noteRefusal<T>(name: string, sent: Promise<T>): Promise<T> {
+    if (!this.sandbox.isRealChange(name)) return sent;
+    return sent.catch((error: unknown) => {
+      if (this.sandbox.active) this.sandbox.refused = true;
+      throw error;
+    });
   }
 
   override action<Action extends FunctionReference<"action">>(
