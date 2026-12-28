@@ -12,6 +12,7 @@ export type GridActions = {
   startFill: () => void;
   fillToEnd: () => void;
   startHandle: (which: "start" | "end") => void;
+  tapUnder: (x: number, y: number) => void;
   copyToClipboard: () => Promise<void>;
   pasteFromClipboard: () => Promise<void>;
   paste: (matrix: string[][]) => unknown;
@@ -62,6 +63,7 @@ const CSS = `
 .grove-grid-dot { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; pointer-events: auto; display: none; touch-action: none; }
 .grove-grid-dot::after { content: ""; position: absolute; inset: 10px; border-radius: 50%; background: var(--grove-grid); border: 3px solid var(--background); box-shadow: 0 2px 6px oklch(0 0 0 / 0.3); }
 .grove-grid-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; pointer-events: auto; display: none; background: color-mix(in oklch, var(--popover, white) 92%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); border-top: 1px solid var(--border); padding: 6px max(8px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); color: var(--foreground); }
+[data-grid-ui][data-through] :is(.grove-grid-handle, .grove-grid-dot), .grove-grid-bar[data-through] { pointer-events: none; }
 .grove-grid-bar > div { max-width: 40rem; margin: 0 auto; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
 .grove-grid-bar button { font: inherit; font-size: 0.7rem; display: grid; justify-items: center; gap: 2px; padding: 6px 0; border: 0; border-radius: 8px; background: transparent; color: inherit; }
 .grove-grid-bar button:active { background: var(--accent); }
@@ -151,13 +153,14 @@ export class CellGridUI {
     this.handle.addEventListener("dblclick", () => grid.fillToEnd());
 
     this.dots = [div("grove-grid-dot", this.layer), div("grove-grid-dot", this.layer)];
-    this.dots.forEach((dot, i) =>
+    this.dots.forEach((dot, i) => {
       dot.addEventListener("pointerdown", (e) => {
         e.preventDefault();
         e.stopPropagation();
         grid.startHandle(i === 0 ? "start" : "end");
-      }),
-    );
+      });
+      dot.addEventListener("click", (e) => grid.tapUnder(e.clientX, e.clientY));
+    });
 
     this.bar = document.createElement("div");
     this.bar.className = "grove-grid-bar";
@@ -180,6 +183,11 @@ export class CellGridUI {
     this.toastEl.dataset.gridUi = "";
     this.toastEl.setAttribute("role", "status");
     host.append(this.toastEl);
+  }
+
+  // While on, a press goes to the page under the dots, the handle and the bar.
+  letThrough(on: boolean) {
+    for (const el of [this.layer, this.bar]) el.toggleAttribute("data-through", on);
   }
 
   draw(state: DrawState) {
