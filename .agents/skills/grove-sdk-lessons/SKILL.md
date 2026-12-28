@@ -90,6 +90,12 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
 
 - The grid must register on `pointerdown`, not `click` or `mousedown`, or a
   phone tap never completes a selection.
+- The click comes after `pointerdown`, and the browser gives it to whatever is
+  under the finger by then. Anything the grid draws on the press (a dot, the
+  bar, the fill handle) must let presses through until that click is over
+  (`letTapThrough`), or links and buttons near a cell's corners, and rows low
+  on a phone's screen, do nothing. A test that calls `fireEvent.click` on the
+  link cannot see this: tap in a real browser.
 - Inside a dialog, the layer, phone bar and toast mount inside the dialog
   (`ui.ts`), positioned against the layer's own rect. A transformed modal
   makes `position: fixed` relative to itself, and anything mounted on
