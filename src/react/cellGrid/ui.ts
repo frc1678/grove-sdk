@@ -82,6 +82,9 @@ const CSS = `
 @media (prefers-reduced-motion: reduce) { .grove-grid-ants { animation: none; } }
 `;
 
+// Half the width of the dot that shows, inside its 36px of touch area.
+const DOT_RADIUS = 8;
+
 const ICON = (path: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 const BAR: { act: string; label: string; icon: string }[] = [
@@ -158,7 +161,13 @@ export class CellGridUI {
         e.stopPropagation();
         grid.startHandle(i === 0 ? "start" : "end");
       });
-      dot.addEventListener("click", (e) => grid.tapUnder(e.clientX, e.clientY));
+      dot.addEventListener("click", (e) => {
+        // This click is the dot's; what is under it gets one of its own.
+        e.stopPropagation();
+        // On the dot that shows, it is a grip somebody let go of.
+        const at = dot.getBoundingClientRect();
+        if (Math.hypot(e.clientX - at.left - at.width / 2, e.clientY - at.top - at.height / 2) > DOT_RADIUS) grid.tapUnder(e.clientX, e.clientY);
+      });
     });
 
     this.bar = document.createElement("div");
@@ -184,9 +193,11 @@ export class CellGridUI {
     host.append(this.toastEl);
   }
 
-  // While on, a press goes to the page under the dots, the handle and the bar.
+  // While on, a press goes to the page under the dots, the handle and the
+  // bar. Not a bar that was already up: a press there is meant for it.
   letThrough(on: boolean) {
-    for (const el of [this.layer, this.bar]) el.toggleAttribute("data-through", on);
+    this.layer.toggleAttribute("data-through", on);
+    if (!on || this.bar.style.display !== "block") this.bar.toggleAttribute("data-through", on);
   }
 
   draw(state: DrawState) {

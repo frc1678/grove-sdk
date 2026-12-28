@@ -157,12 +157,21 @@ describe("useCellGrid", () => {
       expect(covered()).toEqual([true, true]);
       vi.advanceTimersByTime(400);
       expect(covered()).toEqual([false, false]);
+      // The bar is up now, so the next tap leaves it pressable.
+      fireEvent.pointerDown(cell("101"), { pointerType: "touch" });
+      expect(covered()).toEqual([true, false]);
+      // The page scrolling takes the gesture over: no lift, a cancel.
+      fireEvent.pointerCancel(window, { pointerType: "touch" });
+      vi.advanceTimersByTime(400);
+      expect(covered()).toEqual([false, false]);
+      fireEvent.pointerDown(cell("101"), { button: 2 });
+      expect(covered()).toEqual([false, false]);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  test("a tap on a dot goes to what is under it, unless several cells are selected", () => {
+  test("a tap beside a dot goes to what is under it, unless several cells are selected", () => {
     render(<Page />);
     const pressed = vi.fn();
     const under = screen.getByLabelText("Status of 102");
@@ -172,11 +181,18 @@ describe("useCellGrid", () => {
     const dot = () => document.querySelector(".grove-grid-dot") as HTMLElement;
     fireEvent.pointerDown(cell("101"), { pointerType: "touch" });
     fireEvent.pointerUp(window, { pointerType: "touch" });
-    fireEvent.click(dot());
+    // jsdom puts every box at 0,0: that is the middle of the dot that shows.
+    fireEvent.click(dot(), { clientX: 2, clientY: 2 });
+    expect(pressed).not.toHaveBeenCalled();
+    const page = vi.fn();
+    document.addEventListener("click", page);
+    fireEvent.click(dot(), { clientX: 12, clientY: 4 });
+    document.removeEventListener("click", page);
     expect(pressed).toHaveBeenCalledTimes(1);
+    expect(page).toHaveBeenCalledTimes(1);
     expect(clip("copy").store["text/plain"]).toBe("Done");
     press("ArrowDown", { shiftKey: true });
-    fireEvent.click(dot());
+    fireEvent.click(dot(), { clientX: 12, clientY: 4 });
     expect(pressed).toHaveBeenCalledTimes(1);
     expect(clip("copy").store["text/plain"]).toBe("Done\nReady");
   });
