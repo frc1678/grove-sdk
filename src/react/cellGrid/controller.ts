@@ -334,7 +334,7 @@ export class CellGridController<Row> implements GridActions {
     if (!key) return;
     // This grid hears the rest of the gesture (the move, the lift).
     activate(this);
-    this.letTapThrough(e);
+    if (e.button === 0) this.letTapThrough(e);
     this.pointer = e.pointerType === "touch" ? "touch" : "mouse";
     const control = target.closest(CONTROL);
     if (control && this.el?.contains(control) && control.closest("[data-grid-col]") !== null) {
@@ -383,9 +383,9 @@ export class CellGridController<Row> implements GridActions {
     window.addEventListener("pointercancel", lifted, true);
   }
 
-  // A dot tapped, not dragged. It covers a corner of its cell and of the
-  // ones beside it, so the tap is meant for what is under it. With several
-  // cells selected it is a grip somebody let go of: keep them.
+  // A tap beside a dot, on the part of it that doesn't show: that covers a
+  // corner of its cell and of the ones around it, so the tap is meant for
+  // what is under it. With several cells selected, keep them.
   tapUnder(x: number, y: number) {
     const range = this.range();
     if (!range || cellCount(range) !== 1) return;
