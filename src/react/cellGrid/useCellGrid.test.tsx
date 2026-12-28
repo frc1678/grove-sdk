@@ -10,6 +10,7 @@ afterEach(() => {
   // Drop the selection the last test left, so its grid stops listening.
   fireEvent.pointerDown(document.body);
   cleanup();
+  Reflect.deleteProperty(document, "elementFromPoint");
   document.querySelectorAll("[data-grid-ui]").forEach((el) => el.remove());
 });
 
@@ -137,6 +138,46 @@ describe("useCellGrid", () => {
     expect(copied["text/html"]).toContain("<td>101</td>");
     expect(writeText).not.toHaveBeenCalled();
     expect(await screen.findByText("Copied 1 cell")).toBeDefined();
+  });
+
+  // jsdom does no hit testing, so these check the switch that decides it;
+  // the taps themselves were tried in a browser.
+  test("the dots and the bar take no press until the tap that drew them is over", () => {
+    vi.useFakeTimers();
+    try {
+      render(<Page />);
+      const covered = () => [".grove-grid-layer", ".grove-grid-bar"].map((s) => document.querySelector(s)?.hasAttribute("data-through"));
+      fireEvent.pointerDown(screen.getByLabelText("Status of 102"), { pointerType: "touch" });
+      expect(covered()).toEqual([true, true]);
+      // A long press: still down, so still covered.
+      vi.advanceTimersByTime(2000);
+      expect(covered()).toEqual([true, true]);
+      fireEvent.pointerUp(window, { pointerType: "touch" });
+      expect(covered()).toEqual([true, true]);
+      vi.advanceTimersByTime(400);
+      expect(covered()).toEqual([false, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a tap on a dot goes to what is under it, unless several cells are selected", () => {
+    render(<Page />);
+    const pressed = vi.fn();
+    const under = screen.getByLabelText("Status of 102");
+    under.addEventListener("click", pressed);
+    // jsdom has none of its own; the afterEach takes this one away.
+    document.elementFromPoint = () => under;
+    const dot = () => document.querySelector(".grove-grid-dot") as HTMLElement;
+    fireEvent.pointerDown(cell("101"), { pointerType: "touch" });
+    fireEvent.pointerUp(window, { pointerType: "touch" });
+    fireEvent.click(dot());
+    expect(pressed).toHaveBeenCalledTimes(1);
+    expect(clip("copy").store["text/plain"]).toBe("Done");
+    press("ArrowDown", { shiftKey: true });
+    fireEvent.click(dot());
+    expect(pressed).toHaveBeenCalledTimes(1);
+    expect(clip("copy").store["text/plain"]).toBe("Done\nReady");
   });
 
   test("a click on a control inside a cell keeps the control's click and selects the cell", () => {
