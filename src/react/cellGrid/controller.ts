@@ -110,6 +110,8 @@ export class CellGridController<Row> implements GridActions {
   private ui: CellGridUI | null = null;
   private frame = 0;
   private copiedByEvent = false;
+  private through = false;
+  private throughTimer = 0;
 
   constructor(options: CellGridOptions<Row>) {
     this.options = options;
@@ -259,6 +261,12 @@ export class CellGridController<Row> implements GridActions {
 
   // ---------- drawing ----------
 
+  private makeUI() {
+    const ui = new CellGridUI(this, this.el);
+    ui.letThrough(this.through);
+    return ui;
+  }
+
   private painted: HTMLElement[] = [];
 
   private paintCells(range: Range | null, layout: Layout | null) {
@@ -298,7 +306,7 @@ export class CellGridController<Row> implements GridActions {
     }
     this.paintCells(range, layout);
     if (!range && !this.ui) return;
-    this.ui ??= new CellGridUI(this, this.el);
+    this.ui ??= this.makeUI();
     const antsRange = this.ants ? (() => {
       const a = this.point(this.ants.anchor, layout);
       const b = this.point(this.ants.focus, layout);
@@ -326,6 +334,7 @@ export class CellGridController<Row> implements GridActions {
     if (!key) return;
     // This grid hears the rest of the gesture (the move, the lift).
     activate(this);
+    this.letTapThrough(e);
     this.pointer = e.pointerType === "touch" ? "touch" : "mouse";
     const control = target.closest(CONTROL);
     if (control && this.el?.contains(control) && control.closest("[data-grid-col]") !== null) {
@@ -348,6 +357,49 @@ export class CellGridController<Row> implements GridActions {
     else this.select(key);
     this.drag = { kind: "range" };
   };
+
+  // Selecting on the press draws the dots, the bar and the fill handle under
+  // the finger before the browser has worked out what was clicked, and the
+  // click would go to them instead of the link or button pressed. So nothing
+  // drawn here takes a press until that click has been delivered: at once
+  // after a mouse's lift, within a moment after a finger's.
+  private letTapThrough(e: PointerEvent) {
+    window.clearTimeout(this.throughTimer);
+    this.through = true;
+    this.ui?.letThrough(true);
+    const lifted = () => {
+      window.removeEventListener("pointerup", lifted, true);
+      window.removeEventListener("pointercancel", lifted, true);
+      window.clearTimeout(this.throughTimer);
+      this.throughTimer = window.setTimeout(
+        () => {
+          this.through = false;
+          this.ui?.letThrough(false);
+        },
+        e.pointerType === "touch" ? 350 : 0,
+      );
+    };
+    window.addEventListener("pointerup", lifted, true);
+    window.addEventListener("pointercancel", lifted, true);
+  }
+
+  // A dot tapped, not dragged. It covers a corner of its cell and of the
+  // ones beside it, so the tap is meant for what is under it. With several
+  // cells selected it is a grip somebody let go of: keep them.
+  tapUnder(x: number, y: number) {
+    const range = this.range();
+    if (!range || cellCount(range) !== 1) return;
+    this.ui?.letThrough(true);
+    const under = document.elementFromPoint(x, y);
+    this.ui?.letThrough(this.through);
+    if (!under) return;
+    const key = this.keyOf(under);
+    this.ants = null;
+    if (key) this.select(key);
+    else if (!this.ownsTarget(under)) this.clear();
+    under.closest<HTMLElement>("input, textarea, select")?.focus();
+    under.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+  }
 
   private onDoubleClick = (e: MouseEvent) => {
     const target = e.target as Element;
@@ -651,7 +703,7 @@ export class CellGridController<Row> implements GridActions {
   }
 
   toast(message: string, options: { undo?: boolean; error?: boolean } = {}) {
-    this.ui ??= new CellGridUI(this, this.el);
+    this.ui ??= this.makeUI();
     this.ui.toast(message, options);
   }
 
