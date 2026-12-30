@@ -786,8 +786,12 @@ What a report carries without anyone typing it:
 When the Grove has a Sentry DSN configured, the SDK also loads Sentry (only
 then — an app on a Grove without one never downloads it). Errors are
 captured with a release of `<slug>@<version>`, and the minute of session
-replay before a report or an error is sent with it. Sentry sees the Grove
-user id and role, never a name or email. Sending never waits on Sentry
+replay before a bug report or an error is sent with it. The plan allows 50
+replays a month across every app, so two things send none: an idea, which
+goes to the Grove alone, and a write refused in tutorial mode. One visit in
+five also times its page loads (`TRACES_SAMPLE_RATE`), named by page with ids
+left out (`/chime/events/:id`). Sentry sees the Grove user id and role, never
+a name, email or IP address. Sending never waits on Sentry
 for more than four seconds: a browser that blocks it (an ad blocker, a
 school network) still files the report with the Grove, just without the
 replay link.
@@ -837,6 +841,37 @@ The Grove stores the first 20,000 characters of it; Sentry gets it whole.
 **The Grove itself** has its own provider tree, so it imports the pieces
 from `@frc1678/grove-sdk/report` (`ReportProvider`, `ReportProblemButton`,
 `useReportContext`, `useReportProblem`) without `GroveProvider`.
+
+### Readable errors: source maps
+
+A production build is minified, so an error in Sentry names a column in
+`index-a1b2c3.js`. `groveSourceMaps()`, last in the app's plugins, sends the
+build's source maps to Sentry, which then shows the file and line:
+
+```ts
+import { groveSourceMaps } from "@frc1678/grove-sdk/build"
+
+export default defineConfig({
+  plugins: [react(), tailwindcss(), groveSourceMaps()],
+})
+```
+
+It acts only where `SENTRY_AUTH_TOKEN` is set, so give the deploy step that
+and nothing else:
+
+```yaml
+- run: bun run deploy
+  env:
+    CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+    SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+    SENTRY_ORG: <organization>
+    SENTRY_PROJECT: <project>
+```
+
+The token is a Sentry organization token, which can upload and do nothing
+else. The maps hold the app's source: they go to Sentry and are never
+published with the site. A missing token skips the upload, and a refused one
+puts a warning on the run; neither fails the deploy.
 
 ### Telling the Grove what shipped
 
