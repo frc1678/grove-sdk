@@ -1,5 +1,5 @@
 import { ConvexReactClient, type ConvexReactClientOptions, type Watch } from "convex/react";
-import { getFunctionName, makeFunctionReference, type FunctionReference } from "convex/server";
+import { getFunctionName, makeFunctionReference, type FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { Sandbox, type SandboxOptions } from "./sandbox";
 
@@ -18,6 +18,14 @@ export class TutorialModeError extends Error {
     this.name = "TutorialModeError";
   }
 }
+
+// What the installed Convex accepts as a function. From 1.46 that is either of
+// two kinds of reference, and an override that takes only one no longer
+// typechecks. Read from the base client, not named, because an app may still
+// be on a Convex that has only the one.
+type QueryRef = Parameters<ConvexReactClient["watchQuery"]>[0];
+type MutationRef = Parameters<ConvexReactClient["mutation"]>[0];
+type ActionRef = Parameters<ConvexReactClient["action"]>[0];
 
 // The Convex client every Grove app talks to its own deployment through,
 // with the tutorial sandbox (sandbox.ts) on the only two doors a write can
@@ -54,11 +62,11 @@ export class SandboxConvexClient extends ConvexReactClient {
     };
   }
 
-  override watchQuery<Query extends FunctionReference<"query">>(
+  override watchQuery<Query extends QueryRef>(
     query: Query,
     ...argsAndOptions: any[]
-  ): Watch<Query["_returnType"]> {
-    const base = (super.watchQuery as (...all: unknown[]) => Watch<Query["_returnType"]>)(
+  ): Watch<FunctionReturnType<Query>> {
+    const base = (super.watchQuery as (...all: unknown[]) => Watch<FunctionReturnType<Query>>)(
       query,
       ...argsAndOptions,
     );
@@ -94,11 +102,11 @@ export class SandboxConvexClient extends ConvexReactClient {
           memo.version === sandbox.version &&
           memo.local === local
         ) {
-          return memo.view as Query["_returnType"];
+          return memo.view as FunctionReturnType<Query>;
         }
         const view = sandbox.view(name, args, () => server);
         memo = { base: server, version: sandbox.version, local, view };
-        return view as Query["_returnType"];
+        return view as FunctionReturnType<Query>;
       },
     };
   }
@@ -116,13 +124,13 @@ export class SandboxConvexClient extends ConvexReactClient {
     };
   }
 
-  override mutation<Mutation extends FunctionReference<"mutation">>(
+  override mutation<Mutation extends MutationRef>(
     mutation: Mutation,
     ...argsAndOptions: any[]
-  ): Promise<Awaited<Mutation["_returnType"]>> {
+  ): Promise<FunctionReturnType<Mutation>> {
     const practised = this.practise("mutation", mutation, argsAndOptions[0]);
-    if (practised !== null) return practised as Promise<Awaited<Mutation["_returnType"]>>;
-    const sent = (super.mutation as (...all: unknown[]) => Promise<Awaited<Mutation["_returnType"]>>)(
+    if (practised !== null) return practised as Promise<FunctionReturnType<Mutation>>;
+    const sent = (super.mutation as (...all: unknown[]) => Promise<FunctionReturnType<Mutation>>)(
       mutation,
       ...argsAndOptions,
     );
@@ -141,13 +149,13 @@ export class SandboxConvexClient extends ConvexReactClient {
     });
   }
 
-  override action<Action extends FunctionReference<"action">>(
+  override action<Action extends ActionRef>(
     action: Action,
     ...args: any[]
-  ): Promise<Awaited<Action["_returnType"]>> {
+  ): Promise<FunctionReturnType<Action>> {
     const practised = this.practise("action", action, args[0]);
-    if (practised !== null) return practised as Promise<Awaited<Action["_returnType"]>>;
-    return (super.action as (...all: unknown[]) => Promise<Awaited<Action["_returnType"]>>)(
+    if (practised !== null) return practised as Promise<FunctionReturnType<Action>>;
+    return (super.action as (...all: unknown[]) => Promise<FunctionReturnType<Action>>)(
       action,
       ...args,
     );
@@ -156,7 +164,7 @@ export class SandboxConvexClient extends ConvexReactClient {
   // The write's practice result, or null when it should be sent as usual.
   private practise(
     kind: "mutation" | "action",
-    fn: FunctionReference<"mutation" | "action">,
+    fn: MutationRef | ActionRef,
     args: unknown,
   ): Promise<unknown> | null {
     if (!this.sandbox.active) return null;
