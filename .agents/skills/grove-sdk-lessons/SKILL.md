@@ -121,6 +121,23 @@ rejects: parameter properties (`constructor(private x)`), `enum`,
   so during a token refresh every page looked unsaved. `appSaysUnsaved`
   waits the refresh out.
 
+## Sentry (`src/report/sentry.ts`, `src/build/sourceMaps.js`)
+
+- Sentry's replay code flushes and attaches the replay to **every** feedback
+  event, `includeReplay: false` included. The only way to send feedback
+  without spending a replay is not to send it.
+- From version 11, everything `dataCollection` leaves unset is collected, the
+  IP address included. Check that list when upgrading. `request.url` is not
+  covered by it.
+- Sentry starts about five seconds into a visit, and a page load's span ends
+  with its last child. Without `ignoreResourceSpans`, Sentry's own files are
+  that child, and every page looks five seconds slow. LCP is still right,
+  because browsers keep that entry for late listeners. Use LCP, not the
+  span's duration, to judge a page: Convex's data comes over a WebSocket,
+  which the span does not wait for.
+- To see what is really sent, point the DSN at a local server and open a page
+  in a real browser. The mocks in `sentry.test.tsx` cannot show it.
+
 ## Open follow-up (as of 2026-12-01)
 
 A stuck loading spinner (for example after a stale refresh token) has no
