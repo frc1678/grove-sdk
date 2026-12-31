@@ -91,6 +91,7 @@ roster entry id (strings).
 | `useGrove()` | Both clients, auth state, `signIn`, `signOut` |
 | `useGroveQuery(groveApi.roster.list, { year })` | Live Grove queries from the browser |
 | `GroveShell`, `PageHeader`, `PageTitle` | The app bar every app shares, and a page's title (below) |
+| `GroveSettings`, `SettingsCard`, `SettingsRow`, `RosterMirrorCard` | The shared Settings page layout (grouped sidebar on desktop, dropdown picker on phones), row primitives, and Roster mirror card (below) |
 | `GroveMenu`, `GroveMenuItem`, `GroveMenuSeparator`, `GroveMenuLabel` | The shell's menus, for an app's own extra menu items |
 | `GroveAvatar` | A person's photo, or their initials: `<GroveAvatar name={entry.name} src={entry.picture} size="xl" />`. Sizes `xs` 20px (inside a badge), `sm` 24px (table rows), `md` 32px, `lg` 40px, `xl` 56px (face grids). Decorative — keep the name beside it |
 | `PendingScreen`, `Spinner`, `DevSignIn` | House chrome |
@@ -202,6 +203,31 @@ comma-separated — and its own filtering.
   primary={{ label: "New part", onClick: () => setCreating(true) }}
 />
 ```
+
+## Settings pages
+
+`GroveSettings` gives every Grove app the same settings layout: a grouped
+left sidebar from `md` up, a one-handed section dropdown picker on phones,
+and no sidebar at all when only one section is visible. Standard group order
+is `Personal` → `General` → `Integrations` → `System` (omit empty groups).
+
+```tsx
+<GroveSettings
+  sections={[
+    { key: "notifications", label: "My notifications", group: "Personal", content: <Notifications /> },
+    { key: "general", label: "General", group: "General", hidden: !isManager, content: <General /> },
+    { key: "slack", label: "Slack", group: "Integrations", hidden: !isManager, content: <Slack /> },
+    { key: "roster", label: "Roster mirror", group: "System", hidden: !isManager, content: <RosterMirrorCard lastSync={lastSync} onSync={() => syncNow({})} /> },
+  ]}
+  active={section}
+  onSelect={setSection}
+/>
+```
+
+Apps with nested routes pass `link={Link}` and `<Outlet />` as `children`
+instead of `content` and `onSelect`. Use `SettingsCard` (`divided`) and
+`SettingsRow` (`label`, `hint`) for clean label-left / control-right rows,
+and `RosterMirrorCard` for the standard roster sync card.
 
 ## The first-run tutorial, and what's new
 
