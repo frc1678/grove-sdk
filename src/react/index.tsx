@@ -70,6 +70,21 @@ export {
 // A page's title (into the app bar while the nav is folded away) and its
 // one-line description and buttons.
 export { PageHeader, PageTitle, type NavBreakpoint } from "./PageTitle";
+// The shared Settings layout (left sidebar on desktop, section picker on phones),
+// row primitives, and Roster mirror card.
+export {
+  GroveSettings,
+  resolveSettingsSection,
+  RosterMirrorCard,
+  SettingsCard,
+  SettingsRow,
+  type GroveSettingsProps,
+  type GroveSettingsSection,
+  type RosterMirrorCardProps,
+  type RosterSyncRecord,
+  type SettingsCardProps,
+  type SettingsRowProps,
+} from "./GroveSettings";
 // For apps that draw their own header instead of using GroveShell: wrap
 // the layout in TutorialProvider and drop TutorialButton in the header.
 export { TutorialButton, TutorialProvider } from "./tutorialChrome";
