@@ -4,6 +4,7 @@
 // way directly would hand it the whole namespace, which a bundler cannot
 // trim: every app then ships all of Sentry, about twice what is used here.
 export {
+  browserTracingIntegration,
   captureException,
   captureFeedback,
   getReplay,
